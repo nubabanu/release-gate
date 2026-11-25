@@ -1,0 +1,11 @@
+services:
+  release-gate:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      # The release history survives a restart of the container.
+      - release-state:/app/state
+
+volumes:
+  release-state:
