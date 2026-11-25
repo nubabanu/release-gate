@@ -1,0 +1,184 @@
+:root {
+  --text: #1a1a1a;
+  --muted: #4a4a4a;
+  --background: #ffffff;
+  --line: #c4c4c4;
+  --row: #f3f3f3;
+  --focus: #0b57d0;
+  --ship-bg: #0f5c2e;
+  --hold-bg: #9b1c1c;
+  --unknown-bg: #7a4b00;
+  --error: #9b1c1c;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--background);
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+h1 {
+  margin-bottom: 0;
+}
+
+.lead,
+.source,
+small {
+  color: var(--muted);
+}
+
+section {
+  margin-top: 2rem;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button {
+  font: inherit;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--text);
+  border-radius: 4px;
+  background: var(--background);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+button.link {
+  border: none;
+  padding: 0;
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+button.link[aria-pressed="true"] {
+  text-decoration-thickness: 3px;
+}
+
+input,
+textarea {
+  font: inherit;
+  padding: 0.3rem;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+}
+
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.4rem;
+}
+
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+
+tr.baseline-row,
+tr.selected {
+  background: var(--row);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 4px;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.badge-ship {
+  background: var(--ship-bg);
+}
+
+.badge-hold {
+  background: var(--hold-bg);
+}
+
+.badge-unknown {
+  background: var(--unknown-bg);
+}
+
+.policy .fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.decision {
+  border-top: 1px solid var(--line);
+  padding: 0.5rem 0 1rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: flex-start;
+}
+
+.promote form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 20rem;
+}
+
+.error {
+  color: var(--error);
+  font-weight: 600;
+}
+
+table.lost code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+table.lost td:nth-child(3),
+table.lost td:nth-child(4) {
+  width: 40%;
+}
+
+.note {
+  margin: 0.3rem 0 0;
+  color: var(--muted);
+}
