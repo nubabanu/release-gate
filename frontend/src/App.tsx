@@ -29,6 +29,15 @@ export function App({ client = defaultApi }: { client?: Api }) {
   const [error, setError] = useState<string | null>(null);
   const lostHeading = useRef<HTMLHeadingElement>(null);
 
+  // After a promotion or rollback the clicked control is gone; put the focus on the release it led to.
+  const focusRelease = useRef(false);
+  useEffect(() => {
+    if (focusRelease.current) {
+      focusRelease.current = false;
+      document.getElementById("release-title")?.focus();
+    }
+  }, [releases]);
+
   // Move the keyboard focus to the lost questions when a candidate is chosen.
   useEffect(() => {
     if (selected) lostHeading.current?.focus();
@@ -73,14 +82,18 @@ export function App({ client = defaultApi }: { client?: Api }) {
 
   const promote = useCallback(
     async (variant: string, overrideReason?: string) => {
-      setReleases(await client.promote(variant, policy, overrideReason));
+      const next = await client.promote(variant, policy, overrideReason);
+      focusRelease.current = true;
+      setReleases(next);
       setSelected(null);
     },
     [client, policy],
   );
 
   const rollback = useCallback(async () => {
-    setReleases(await client.rollback());
+    const next = await client.rollback();
+    focusRelease.current = true;
+    setReleases(next);
     setSelected(null);
   }, [client]);
 

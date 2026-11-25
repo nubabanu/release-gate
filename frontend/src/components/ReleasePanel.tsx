@@ -29,7 +29,7 @@ export function ReleasePanel({ releases, onRollback }: { releases: Releases; onR
 
   return (
     <section className="release" aria-labelledby="release-title">
-      <h2 id="release-title">Current release</h2>
+      <h2 id="release-title" tabIndex={-1}>Current release</h2>
       <p>
         <strong className="variant">{current.variant}</strong>, {describe(current)}, at{" "}
         <time dateTime={current.at}>{current.at}</time>.

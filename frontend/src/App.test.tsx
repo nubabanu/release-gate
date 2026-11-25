@@ -65,6 +65,7 @@ describe("App", () => {
     render(<App client={client} />);
     await userEvent.click(await screen.findByRole("button", { name: "Promote q8_0" }));
     expect(client.promote).toHaveBeenCalledWith("q8_0", expect.any(Object), undefined);
+    expect(await screen.findByRole("heading", { name: "Current release" })).toHaveFocus();
     await userEvent.click(await screen.findByRole("button", { name: "Roll back to f16" }));
     expect(client.rollback).toHaveBeenCalled();
     expect(await screen.findByText("There is no previous release to roll back to.")).toBeInTheDocument();
