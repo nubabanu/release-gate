@@ -1,7 +1,7 @@
-# AGENTS.md
+# Working on this repository
 
-How to work on this repository, for people and coding agents alike. Why each tool
-and setting is there: [DECISIONS.md](DECISIONS.md).
+How to set it up, run the checks and make a change. Why each tool and setting is
+there: [DECISIONS.md](DECISIONS.md).
 
 ## Set up, test, lint
 
@@ -17,6 +17,13 @@ pre-commit run --all-files                           # every hook, as CI runs th
 
 `docker compose up --build` starts the whole app on <http://localhost:8000>.
 
+## Layout
+
+- `release_gate/`: the FastAPI service: `api.py`, the decision in `gate.py`, the statistics in `stats.py`, the release history in `releases.py`.
+- `data/`: copies of sql-under-compression's result files, made by `scripts/copy_data.py`; `data/PROVENANCE.md` says where they come from.
+- `frontend/`: the React page, which the API serves from `frontend/dist`.
+- `tests/`: the tests. `Dockerfile` and `docker-compose.yml`: the image and how to start it. The release history goes to `state/`, which is not committed.
+
 ## Rules for every change
 
 - Every number in the README comes from the files in `data/`, and the tests check them against the benchmark; never type a number by hand.
@@ -24,4 +31,4 @@ pre-commit run --all-files                           # every hook, as CI runs th
 - No dead code: no unused functions, arguments, settings or commented-out code.
 - Comments say why, not what: no section banners, no emoji, no docstrings that repeat the signature, no marketing words.
 - A new dependency, tool, limit or threshold gets a short entry in DECISIONS.md: why, and which alternative was rejected.
-- Commits are authored as `Zuhal Karadavut <94466074+zuhalsicim@users.noreply.github.com>`, with no co-author and no "generated with" lines.
+- Commits are authored as `Zuhal Karadavut <94466074+zuhalsicim@users.noreply.github.com>`; a message says what changed and why, with no trailers.
