@@ -1,8 +1,15 @@
 # release-gate
 
+[![ci](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml)
+
 A small web app that answers one question for a model release:
 
 **May this candidate replace the current release, and if not, why?**
+
+On the real results of [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression) it says hold for the 4-bit q4_k_m: it answers 33 fewer of 1,034 Spider questions than f16 (59 lost, 26 gained, p = 0.00045), more than the 1-point policy allows, although it is 2.6 times as fast. q8_0 ships. q5_k_m gets "cannot tell": no loss is shown, but a 1-point loss could hide in that run.
+The paired numbers are in [`data/`](data/), the tests in [`tests/`](tests/) check them against the benchmark, and CI starts the Docker image on every push and asks it for the q4_k_m decision.
+
+To reproduce: `docker compose up --build`, then open <http://localhost:8000>; `pytest` runs the statistics, gate and API tests. Details under [How to run it](#how-to-run-it).
 
 It reads benchmark result files, compares a candidate with the current release question by question, applies a release policy, and answers "ship", "hold" or "cannot tell" with its reasons in plain sentences. It keeps a release history with promote and rollback.
 
