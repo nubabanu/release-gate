@@ -41,7 +41,10 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - name: Test
-        run: pytest -q
+        run: coverage run -m pytest -q
+      - name: Coverage table in the run summary
+        if: ${{ !cancelled() }}
+        run: coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
 
   frontend:
     runs-on: ubuntu-latest

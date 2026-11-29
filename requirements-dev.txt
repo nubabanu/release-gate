@@ -2,3 +2,4 @@
 httpx==0.27.2
 pytest==8.4.2
 ruff==0.17.6
+coverage==7.18.0
