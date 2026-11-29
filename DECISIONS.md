@@ -48,6 +48,10 @@ The tests run under coverage.py (`coverage run -m pytest`, with branch coverage)
 
 `.github/workflows/pip-audit.yml` installs the packages the way CI installs them for the tests and checks every installed package, the dependencies of the dependencies included, against the Python advisory database: on pull requests, on pushes to `main` and every Monday, because new advisories appear without any change here. Rejected: Dependabot alerts alone, which see only the packages named in the requirement files, and `pypa/gh-action-pip-audit`, a wrapper around the same tool whose last release is from August 2024.
 
+### FastAPI 0.165, Starlette 1.10, pytest 9.2 and httpx2
+
+The first pip-audit run failed on the pinned versions: seven advisories for Starlette 0.46.2, the last of them fixed in 1.3.1, and one for pytest 8.4.2, fixed in 9.0.3. FastAPI 0.115.14 had none of its own but accepts only Starlette below 0.47, so it moved too: FastAPI 0.165.0 with Starlette 1.10.0, and pytest 9.2.0 as in the other repositories. Starlette 1.x warns when its test client runs on httpx and asks for httpx2, so the tests now install httpx2 2.16.2 instead; the service itself makes no HTTP calls. All 91 Python tests and 16 frontend tests pass unchanged, with warnings turned into errors. Every new version was at least seven days old, as for Dependabot. Rejected: `pip-audit --ignore-vuln` for each advisory, which would keep a web framework with known holes in a service that ships as a Docker image.
+
 ### Actions pinned to commit SHAs
 
 A tag such as `v7` can be moved to other code; a commit SHA cannot. The version stays as a comment, and Dependabot updates both. Every checkout sets `persist-credentials: false`, because no job pushes, and the token of every job may only read the repository (`contents: read`); only the CodeQL job may also write its findings (`security-events: write`). Rejected: tags, which trust the action's owner and everyone who can push to it.
