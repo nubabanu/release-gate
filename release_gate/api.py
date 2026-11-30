@@ -20,6 +20,8 @@ from release_gate.releases import ReleaseError, ReleaseStore, StorageError
 from release_gate.stats import wilson_interval
 
 ROOT = Path(__file__).resolve().parent.parent
+# The unquantised model, the one the benchmark compares every precision with.
+FIRST_RELEASE = "f16"
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +152,6 @@ def create_app(
     data_dir: Path | None = None,
     state_file: Path | None = None,
     static_dir: Path | None = None,
-    initial_release: str = "f16",
 ) -> FastAPI:
     logging.config.dictConfig(LOGGING_CONFIG)
     data_dir = data_dir or Path(os.environ.get("RELEASE_GATE_DATA", ROOT / "data"))
@@ -160,9 +161,7 @@ def create_app(
 
     try:
         variants = load_variants(data_dir)
-        if initial_release not in variants:
-            raise ValueError(f"unknown initial release {initial_release}")
-        store = ReleaseStore(state_file, initial_release)
+        store = ReleaseStore(state_file, FIRST_RELEASE)
     except (DataError, StorageError) as error:
         logger.error(
             "startup failed", extra={"error": str(error), "data_dir": str(data_dir), "state_file": str(state_file)}

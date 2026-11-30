@@ -117,7 +117,7 @@ The first release is `f16`. The fixed values (5 s to shut down, the disk space r
 | `POST /api/releases/promote` | Body: `variant`, `policy`, optional `override_reason`. Runs the gate against the current release. Refuses (409) anything but "ship" without an override reason; records the decision, the reasons and the override. |
 | `POST /api/releases/rollback` | Returns to the previous release; refuses (409) if there is none. |
 | `GET /healthz` | Liveness: the process answers. Also the number of variants and the current release. |
-| `GET /readyz` | Readiness: 200 when a promotion would work now; 503 with the problems when the history cannot be read or the disk has no room for the next write. |
+| `GET /readyz` | Readiness: 200 when a promotion would work now; 503 with the problems when the history cannot be read, its folder is not writable, or the disk has no room for the next write. |
 | `GET /metrics` | Request count and total latency per method, route and status, in the Prometheus text format. |
 
 Errors answer with `{"detail": "..."}` in plain words: 404 for an unknown variant, 400 for the same variant twice, 409 for a refused promotion or rollback, 422 for a malformed policy or query, 503 when the release history cannot be read or saved, 500 for a bug.
@@ -126,7 +126,7 @@ Every response has an `X-Request-ID` header. A request that brings its own id (1
 
 ## Logs
 
-Every line on standard output is one JSON object, uvicorn's own lines included. A request writes one line, and every line written while a request is handled carries its id:
+Every line the app and uvicorn write to standard output is one JSON object, and so is a warning from any other library. A request writes one line, and every line written while a request is handled carries its id:
 
 ```json
 {"time": "2026-11-30T04:28:26.806+00:00", "level": "INFO", "logger": "release_gate.requests", "event": "request", "request_id": "710f416b67d44d568e93e5d7cde09e32", "method": "POST", "path": "/api/gate", "route": "/api/gate", "status": 200, "ms": 1.69}
@@ -145,12 +145,12 @@ Errors are `"level": "ERROR"` lines with what is needed to find the cause: the f
 | Bad input: an unknown variant, the same variant twice, a malformed policy, a body that is not JSON | 404, 400 or 422, with the reason in `detail`, for example `policy.min_speedup: Input should be greater than 0`. Nothing changes. | The request line with its status. |
 | A promotion the gate does not ship, without an override reason; a rollback with no previous release | 409 with the reason. Nothing changes. | The request line. |
 | A result file is missing, is not JSON, lacks a field or does not add up. The app loads no model file; these files are its model data. | It does not start: exit code 1. `docker compose up` shows the container exit, and the health check never passes. | One ERROR line `startup failed` with the file, `data_dir` and `state_file`. |
-| The release history cannot be read: deleted, not JSON, no permission | At start it does not start, as above. While running: 503 from `/healthz`, `/readyz` and every route that needs the history. `/api/candidates` and `/api/compare` keep answering. | ERROR `release history unavailable` with the reason, `state_file` and the request id. |
+| The release history cannot be read: not JSON, not shaped like a history, no permission, or deleted while the app runs | At start it does not start, as above. (A history that is missing at start is a first start: the app writes a new one with f16.) While running: 503 from `/healthz`, `/readyz` and every route that needs the history. `/api/candidates` and `/api/compare` keep answering. | ERROR `release history unavailable` with the reason, `state_file` and the request id; `/readyz` gives the reason in its answer instead. |
 | The disk fills up | `/readyz` turns 503 once less than the history's size plus 64 KiB is free, before a write fails. If a write fails anyway: 503 `the release history cannot be saved: No space left on device; nothing was changed`. The half-written temporary file is removed, and the old history is untouched. | ERROR `release history unavailable` with the request id. |
 | The process dies in the middle of a write | The history is the old file or the new one, never half of each: the write goes to a temporary file that replaces the old one in one step. | Nothing; the process is gone. |
 | A dependency is down | The app calls nothing over the network, and the result files are inside the image. The page depends on the API: when the API is down it says "Could not load the data" with the browser's reason, and a failed promotion or rollback shows the reason next to its button. Nothing retries on its own. | Nothing reaches the API, so nothing. |
 | A bug: an exception nobody expected | 500 `{"detail": "internal error; the log has the details under request id ..."}`. No traceback reaches the client. | ERROR `unhandled error` with the route, the request id and the traceback. |
-| SIGTERM: `docker compose stop`, Ctrl+C, Kubernetes | It stops taking connections, lets requests in flight finish for up to 5 s, and exits with code 0. | `Shutting down`, then `Application shutdown complete.` |
+| SIGTERM: `docker compose stop`, Ctrl+C, Kubernetes | It stops taking connections, lets requests in flight finish for up to 5 s, and the container exits with code 0. | `Shutting down`, then `Application shutdown complete.` |
 
 The tests cover the first five rows and the bug; the `compose` job in CI covers the missing data, the shutdown and the restart.
 
@@ -160,9 +160,9 @@ Run `pytest` and, in `frontend/`, `npm test`, `npm run typecheck` and `npm run l
 
 - **Statistics** (`tests/test_stats.py`): 59 lost and 26 gained give p = 0.00045; equal counts give 1; zero differing questions give 1 and "nothing can be seen"; the smallest detectable split equals the benchmark's README for 11, 34 and 85 differing questions; for every count from 6 to 119 the returned split is exactly the border of significance.
 - **Gate** (`tests/test_gate.py`): every branch of the decision on made-up variants.
-- **API** (`tests/test_api.py`): every route with the real data, including every error answer. The served numbers equal the benchmark's README table (647, 646, 653 and 614 of 1034; lost / gained 6 / 5, 14 / 20, 59 / 26; file size, memory and speed as rounded there). Promote with and without override, rollback, history after a restart, metrics and the log line. Readiness, a full disk (the write fails as the operating system fails it, and nothing changes), an unreadable history at start and while running.
-- **Result files** (`tests/test_data.py`): a missing file, a file that is not JSON, a missing field, answers that do not add up; each error names the file.
-- **Logs** (`tests/test_observability.py`): every line parses as JSON; the request id comes back, a caller's id is kept and a malformed one replaced; an exception in a route is a 500 with the id and an ERROR line with the traceback; uvicorn's lines are JSON too.
+- **API** (`tests/test_api.py`): every route with the real data, including every error answer. The served numbers equal the benchmark's README table (647, 646, 653 and 614 of 1034; lost / gained 6 / 5, 14 / 20, 59 / 26; file size, memory and speed as rounded there). Promote with and without override, rollback, history after a restart, metrics. Readiness, a full disk (the write fails as the operating system fails it, and nothing changes), a folder that is not writable, an unreadable history at start and while running.
+- **Result files** (`tests/test_data.py`): a missing file, a file that is not JSON, a missing field, a file of the wrong shape, answers that do not add up; each error names the file.
+- **Logs** (`tests/test_observability.py`): every line parses as JSON; the request id comes back, a caller's id is kept and a malformed one replaced; an exception in a route is a 500 with the id and an ERROR line with the traceback; uvicorn's lines and other libraries' warnings are JSON too.
 - **Start** (`tests/test_main.py`): what `python -m release_gate` hands to uvicorn, and that missing data ends the start with exit code 1 and one line.
 - **Frontend** (Vitest and Testing Library): the decision badge for all three outcomes, the promote flow with and without override (including an empty reason and the keyboard), the lost-questions view, and the whole page against a fake API.
 - **The image** (job `compose` in `.github/workflows/ci.yml`): `docker compose up --build --wait` on a clean checkout, then health, readiness, the page, the q4_k_m decision, the request id and JSON logs; a promotion, a stop with exit code 0, a start that still has the promotion, and a start without data that exits with code 1.

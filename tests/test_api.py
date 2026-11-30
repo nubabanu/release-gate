@@ -274,10 +274,19 @@ def test_history_survives_a_restart(tmp_path):
     assert second.get("/api/releases").json()["current"]["variant"] == "q8_0"
 
 
-def test_a_broken_history_stops_the_start(tmp_path):
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("{", "not valid JSON"),
+        ("{}", "expected shape"),
+        ("[]", "expected shape"),
+        ('{"history": [], "active": []}', "expected shape"),
+    ],
+)
+def test_a_broken_history_stops_the_start(tmp_path, content, reason):
     state = tmp_path / "releases.json"
-    state.write_text("{", encoding="utf-8")
-    with pytest.raises(StorageError, match="not valid JSON"):
+    state.write_text(content, encoding="utf-8")
+    with pytest.raises(StorageError, match=reason):
         create_app(data_dir=DATA, state_file=state, static_dir=tmp_path / "none")
 
 
@@ -339,6 +348,13 @@ def test_readyz_before_the_disk_is_full(client, tmp_path, monkeypatch):
     }
 
 
+def test_readyz_when_the_folder_is_not_writable(client, monkeypatch):
+    monkeypatch.setattr(releases.os, "access", lambda *_: False)
+    answer = client.get("/readyz")
+    assert answer.status_code == 503
+    assert answer.json()["problems"] == ["the folder of the release history is not writable"]
+
+
 def test_readyz_with_an_unreadable_history(client, tmp_path):
     (tmp_path / "releases.json").write_text("{", encoding="utf-8")
     answer = client.get("/readyz")
@@ -355,14 +371,6 @@ def test_metrics_count_requests_per_route(client):
     assert 'release_gate_requests_total{method="GET",route="/api/candidates",status="200"} 2' in text
     assert 'release_gate_requests_total{method="GET",route="/api/compare",status="404"} 1' in text
     assert 'release_gate_request_duration_seconds_count{method="GET",route="/api/candidates",status="200"} 2' in text
-
-
-def test_one_log_line_per_request(client, capsys):
-    client.get("/healthz")
-    lines = [line for line in capsys.readouterr().out.splitlines() if '"event": "request"' in line]
-    assert len(lines) == 1
-    assert '"route": "/healthz"' in lines[0]
-    assert '"status": 200' in lines[0]
 
 
 def test_serves_the_frontend_when_it_is_built(tmp_path):

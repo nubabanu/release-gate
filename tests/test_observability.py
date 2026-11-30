@@ -78,9 +78,15 @@ def test_an_unexpected_error_is_logged_with_its_traceback_and_answered_with_the_
     assert (request["status"], request["request_id"]) == (500, request_id)
 
 
-def test_uvicorn_lines_are_json_too(capsys):
+def test_uvicorn_lines_and_other_libraries_warnings_are_json_too(capsys):
     logging.config.dictConfig(LOGGING_CONFIG)
     logging.getLogger("uvicorn.error").info("Started server process [%d]", 7, extra={"color_message": "\x1b[32m"})
-    [line] = log_lines(capsys)
-    del line["time"]
-    assert line == {"level": "INFO", "logger": "uvicorn.error", "event": "Started server process [7]"}
+    logging.getLogger("asyncio").warning("Executing a task took 0.2 seconds")
+    logging.getLogger("asyncio").info("only warnings and worse from other libraries")
+    lines = log_lines(capsys)
+    for line in lines:
+        del line["time"]
+    assert lines == [
+        {"level": "INFO", "logger": "uvicorn.error", "event": "Started server process [7]"},
+        {"level": "WARNING", "logger": "asyncio", "event": "Executing a task took 0.2 seconds"},
+    ]

@@ -6,6 +6,8 @@ to every question from `results-full-dev/` (all 1034 questions).
 """
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -59,11 +61,21 @@ def _read(path: Path) -> dict[str, Any]:
         raise DataError(f"{path} is not valid JSON: {error}") from error
 
 
-def _load_variant(data_dir: Path, name: str) -> Variant:
-    speed_file = data_dir / SPEED_RUN / f"{name}.json"
-    accuracy_file = data_dir / ACCURACY_RUN / f"{name}.json"
-    speed, accuracy = _read(speed_file), _read(accuracy_file)
+@contextmanager
+def _fields_of(path: Path) -> Iterator[None]:
+    """Turn a missing or mistyped field of the file at `path` into a DataError that names the file."""
     try:
+        yield
+    except KeyError as error:
+        raise DataError(f"{path}: field {error} is missing") from error
+    except TypeError as error:
+        raise DataError(f"{path}: a field has the wrong type ({error})") from error
+
+
+def _load_variant(data_dir: Path, name: str) -> Variant:
+    accuracy_file = data_dir / ACCURACY_RUN / f"{name}.json"
+    accuracy = _read(accuracy_file)
+    with _fields_of(accuracy_file):
         answers = {
             row["index"]: Answer(
                 index=row["index"],
@@ -74,9 +86,14 @@ def _load_variant(data_dir: Path, name: str) -> Variant:
             )
             for row in accuracy["per_question"]
         }
-        correct = sum(1 for answer in answers.values() if answer.correct)
-        if len(answers) != accuracy["questions"] or correct != accuracy["correct"]:
-            raise DataError(f"{accuracy_file}: the per-question answers do not add up to the totals in the file")
+        totals = (accuracy["questions"], accuracy["correct"])
+    correct = sum(1 for answer in answers.values() if answer.correct)
+    if (len(answers), correct) != totals:
+        raise DataError(f"{accuracy_file}: the per-question answers do not add up to the totals in the file")
+
+    speed_file = data_dir / SPEED_RUN / f"{name}.json"
+    speed = _read(speed_file)
+    with _fields_of(speed_file):
         return Variant(
             name=name,
             file_size_bytes=speed["file_size_bytes"],
@@ -88,5 +105,3 @@ def _load_variant(data_dir: Path, name: str) -> Variant:
             total=len(answers),
             answers=answers,
         )
-    except KeyError as error:
-        raise DataError(f"{name}: field {error} is missing from {speed_file} or {accuracy_file}") from error

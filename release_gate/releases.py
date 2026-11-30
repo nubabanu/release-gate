@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import Any
 
 # A write puts a complete new copy of the file next to the old one before it replaces
-# it, so it needs the file's size free, plus the new event. One event is under 2 KiB
-# (three generated reasons and an override reason of at most 500 characters).
+# it, so it needs the file's size free, plus the new event. The largest event is under
+# 7 KiB: three generated reasons and an override reason of at most 500 characters,
+# which JSON writes as up to 12 bytes each (an emoji). 64 KiB is nine of those.
 WRITE_HEADROOM_BYTES = 64 * 1024
 
 
@@ -62,11 +63,16 @@ class ReleaseStore:
 
     def _read(self) -> dict[str, Any]:
         try:
-            return json.loads(self._path.read_text(encoding="utf-8"))
+            state: dict[str, Any] = json.loads(self._path.read_text(encoding="utf-8"))
         except OSError as error:
             raise StorageError(f"the release history cannot be read: {error.strerror}") from error
         except ValueError as error:
             raise StorageError("the release history file is not valid JSON") from error
+        try:
+            self._view(state)
+        except (KeyError, TypeError, IndexError) as error:
+            raise StorageError("the release history file does not have the expected shape") from error
+        return state
 
     def _write(self, state: dict[str, Any]) -> None:
         temporary = self._path.with_suffix(".tmp")
@@ -75,7 +81,8 @@ class ReleaseStore:
             temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
             os.replace(temporary, self._path)
         except OSError as error:
-            temporary.unlink(missing_ok=True)
+            if temporary.exists():
+                temporary.unlink()
             raise StorageError(f"the release history cannot be saved: {error.strerror}; nothing was changed") from error
 
     def problems(self) -> list[str]:
@@ -84,11 +91,15 @@ class ReleaseStore:
             self.view()
         except StorageError as error:
             return [str(error)]
+        folder = self._path.parent
+        found = []
+        if not os.access(folder, os.W_OK):
+            found.append("the folder of the release history is not writable")
         needed = self._path.stat().st_size + WRITE_HEADROOM_BYTES
-        free = shutil.disk_usage(self._path.parent).free
+        free = shutil.disk_usage(folder).free
         if free < needed:
-            return [f"{free} bytes free for the release history; the next write needs {needed}"]
-        return []
+            found.append(f"{free} bytes free for the release history; the next write needs {needed}")
+        return found
 
     def view(self) -> dict[str, Any]:
         """Return the current release, the previous release and the whole history, newest first."""

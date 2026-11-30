@@ -72,7 +72,7 @@ The contributor guide (setup, checks, layout, rules for every change) is `AGENTS
 
 ### One JSON object per log line, with the standard library
 
-Every line on standard output is one JSON object: the time in UTC, the level, the logger, the event, the request id when there is one, and the fields of that line. uvicorn's own lines go through the same formatter (`LOGGING_CONFIG` in `observability.py`), so a log collector never meets plain text. `create_app` sets this up first, so even a failed start is logged this way. Rejected: structlog or python-json-logger, a dependency for about 30 lines; uvicorn's text format, which a machine can only read with a regular expression.
+Every line on standard output is one JSON object: the time in UTC, the level, the logger, the event, the request id when there is one, and the fields of that line. uvicorn's own lines and warnings from any other library go through the same formatter (`LOGGING_CONFIG` in `observability.py`). `create_app` sets this up first, so even a failed start is logged this way. What can still reach stderr as plain text is a Python `warnings` message and the traceback of a crash nobody caught. Rejected: structlog or python-json-logger, a dependency for about 30 lines; uvicorn's text format, which a machine can only read with a regular expression.
 
 ### A request id on every response and every line
 
@@ -96,15 +96,15 @@ There is no login, so whoever reaches the port can promote and roll back. `pytho
 
 ### Liveness and readiness are two endpoints
 
-`/healthz` says the process answers. `/readyz` says a promotion would work now: the history can be read, and the disk has room for the next write. That room is the history's size plus `WRITE_HEADROOM_BYTES` (64 KiB), because a write puts a complete new copy next to the old file before it replaces it, and one event is under 2 KiB. An orchestrator restarts a process that fails liveness and only stops sending traffic to one that fails readiness; a nearly full disk is no reason to restart. `/healthz` also reads the history, because it reports the current release (its answer is pinned by a test), so an unreadable history fails both. Rejected: one endpoint for both; a readiness check that writes a test file, which would write every few seconds forever.
+`/healthz` says the process answers. `/readyz` says a promotion would work now: the history can be read, its folder is writable, and the disk has room for the next write. That room is the history's size plus `WRITE_HEADROOM_BYTES` (64 KiB), because a write puts a complete new copy next to the old file before it replaces it. The largest event is under 7 KiB (an override reason of 500 emoji, which JSON writes as 12 bytes each); 64 KiB is nine of those. An orchestrator restarts a process that fails liveness and only stops sending traffic to one that fails readiness; a nearly full disk is no reason to restart. `/healthz` also reads the history, because it reports the current release (its answer is pinned by a test), so an unreadable history fails both. Rejected: one endpoint for both; a readiness check that writes a test file, which would write every few seconds forever.
 
 ### Docker's health check asks `/readyz`, every second while starting
 
-Docker has one health check, and `docker compose up --wait` waits for it, so there "healthy" should mean ready. `--start-interval=1s` checks every second during the first 30 s, so `--wait` returns about a second after the app answers instead of after the 30 s interval. It needs Docker Engine 25 (January 2024) or newer.
+Docker has one health check, and `docker compose up --wait` waits for it, so there "healthy" should mean ready, and `docker ps` shows a disk problem before a promotion fails. `--start-interval=1s` checks every second during the first 30 s, so `--wait` returns about a second after the app answers instead of after the 30 s interval. It needs Docker Engine 25 (January 2024) or newer. The cost: Swarm, or an autoheal container, replaces an unhealthy container, so there a nearly full disk would restart the app. This compose file has neither, and Kubernetes ignores the Dockerfile's health check and uses its own probes, which can point at `/healthz` and `/readyz` separately. Rejected: `/healthz` for the health check, under which Docker would call the container healthy while every promotion fails.
 
 ### Shutdown waits up to 5 seconds for requests in flight
 
-On SIGTERM uvicorn stops taking connections, lets running requests finish for at most `GRACEFUL_SHUTDOWN_SECONDS` (5), runs the app's shutdown and exits with code 0. Docker kills 10 s after SIGTERM and Kubernetes after 30 s; 5 s stays inside both, and the slowest request takes milliseconds. The image starts Python directly (`CMD` in exec form), so the signal reaches uvicorn, not a shell. Rejected: uvicorn's default, no limit, where one open connection holds the stop until Docker kills the process.
+On SIGTERM uvicorn stops taking connections, lets running requests finish for at most `GRACEFUL_SHUTDOWN_SECONDS` (5) and runs the app's shutdown. In the container it then exits with code 0. (uvicorn raises the signal again at the end; Linux ignores SIGTERM for process 1 when it has no handler, so the exit stays 0. Outside a container the shell sees 143, the usual code for a stop by SIGTERM.) Docker kills 10 s after SIGTERM and Kubernetes after 30 s; 5 s stays inside both, and the slowest request takes milliseconds. The image starts Python directly (`CMD` in exec form), so the signal reaches uvicorn, not a shell. Rejected: uvicorn's default, no limit, where one open connection holds the stop until Docker kills the process.
 
 ### A storage failure is a 503 that says nothing changed
 
@@ -112,11 +112,11 @@ When the history cannot be read or written, the answer is 503 with the reason, a
 
 ### A broken history stops the start
 
-If the history file exists but cannot be read, the app does not start, with exit code 1 and one log line. Rejected: starting anyway, which would pass every start check and then fail each request that needs the history.
+If the history file exists but cannot be read or is not shaped like a history, the app does not start, with exit code 1 and one log line. A missing file is a first start, and the app writes a new history with f16. Rejected: starting anyway, which would pass every start check and then fail each request that needs the history.
 
 ### Errors in result files name the file
 
-A result file that is not JSON or lacks a field used to stop the start with a bare `JSONDecodeError` or `KeyError`. Both are now a `DataError` that names the file and the field, like the missing-file error already did.
+A result file that is not JSON, lacks a field or has the wrong shape used to stop the start with a bare `JSONDecodeError`, `KeyError` or `TypeError`. Each is now a `DataError` that names the file (and the field, when one is missing), like the missing-file error already did. Rejected: a schema library such as Pydantic models for the files, a second description of eight files that the tests already check against the benchmark.
 
 ### CI starts the app the way the README does
 

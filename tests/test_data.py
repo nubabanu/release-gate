@@ -42,7 +42,13 @@ def test_a_file_that_is_not_json(data_copy):
 
 def test_a_missing_field(data_copy):
     rewrite(data_copy / "results" / "f16.json", lambda speed: speed.pop("tokens_per_second"))
-    with pytest.raises(DataError, match="f16: field 'tokens_per_second' is missing"):
+    with pytest.raises(DataError, match=r"results.f16\.json: field 'tokens_per_second' is missing"):
+        load_variants(data_copy)
+
+
+def test_a_file_of_the_wrong_shape(data_copy):
+    (data_copy / "results-full-dev" / "q8_0.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(DataError, match=r"results-full-dev.q8_0\.json: a field has the wrong type"):
         load_variants(data_copy)
 
 

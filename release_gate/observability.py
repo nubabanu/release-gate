@@ -62,7 +62,7 @@ class StdoutHandler(logging.Handler):
 
 
 # For logging.config.dictConfig. uvicorn's own lines (start, shutdown, server errors)
-# go through the same handler, so nothing leaves the process as plain text.
+# and warnings from any other library go through the same handler.
 LOGGING_CONFIG: dict[str, Any] = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -71,6 +71,7 @@ LOGGING_CONFIG: dict[str, Any] = {
     "loggers": {
         name: {"handlers": ["stdout"], "level": "INFO", "propagate": False} for name in ("release_gate", "uvicorn")
     },
+    "root": {"handlers": ["stdout"], "level": "WARNING"},
 }
 
 
@@ -137,7 +138,6 @@ class ObservabilityMiddleware:
             return
         offered = Headers(scope=scope).get(REQUEST_ID_HEADER, "")
         request_id = offered if VALID_REQUEST_ID.fullmatch(offered) else uuid.uuid4().hex
-        token = current_request_id.set(request_id)
         method, path, route = scope["method"], scope["path"], route_template(scope)
         started = time.perf_counter()
         status = 500
@@ -151,6 +151,7 @@ class ObservabilityMiddleware:
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
+        token = current_request_id.set(request_id)
         try:
             await self.app(scope, receive, send_with_id)
         except Exception:
@@ -160,8 +161,15 @@ class ObservabilityMiddleware:
             detail = f"internal error; the log has the details under request id {request_id}"
             await JSONResponse({"detail": detail}, status_code=500)(scope, receive, send_with_id)
         finally:
+            current_request_id.reset(token)
             seconds = time.perf_counter() - started
             self.metrics.observe(method, route, status, seconds)
-            line = {"method": method, "path": path, "route": route, "status": status, "ms": round(seconds * 1000, 2)}
+            line = {
+                "request_id": request_id,  # named here, because the context variable is already reset
+                "method": method,
+                "path": path,
+                "route": route,
+                "status": status,
+                "ms": round(seconds * 1000, 2),
+            }
             request_log.info("request", extra=line)
-            current_request_id.reset(token)
