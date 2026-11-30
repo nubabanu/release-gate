@@ -65,17 +65,16 @@ This is the point of the three-way answer: "no loss seen" is not the same as "no
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    page["React page<br/>frontend/"] -- "/api/*" --> mw
-    ops["curl, Docker, Prometheus"] -- "/healthz /readyz /metrics" --> mw
-    subgraph process["one process: python -m release_gate"]
-        mw["ObservabilityMiddleware<br/>request id, JSON log line, metrics"] --> routes["api.py<br/>routes and error answers"]
-        files["data.py<br/>result files, read once at start"] --> routes
-        routes --> decide["compare.py, gate.py, stats.py<br/>the decision, no I/O"]
-        routes --> store["releases.py<br/>release history"]
-    end
-    store --> volume[("state/releases.json<br/>a Docker volume")]
+```text
+the React page, curl, Docker's health check, Prometheus
+  -> ObservabilityMiddleware      request id, one JSON log line, metrics, the 500 for a bug
+  -> api.py                       routes, validation, error answers
+       -> compare.py, gate.py,    the decision: plain functions, no I/O
+          stats.py
+       -> releases.py             the release history: a lock, a temporary file, one replace
+            -> state/releases.json        a Docker volume
+       <- data.py                 the eight result files, read and checked once at start
+  -> frontend/dist                the built page, served as static files
 ```
 
 One process. At start it reads the eight result files, checks that they add up, and keeps them in memory; it calls nothing over the network after that. The decision is plain functions over those numbers. The only thing it writes is the release history: one JSON file, written under a lock to a temporary file that then replaces the old one. The API also serves the built page from `frontend/dist`, so page and API share one origin.
@@ -126,16 +125,22 @@ Every response has an `X-Request-ID` header. A request that brings its own id (1
 
 ## Logs
 
-Every line the app and uvicorn write to standard output is one JSON object, and so is a warning from any other library. A request writes one line, and every line written while a request is handled carries its id:
+Every line the app and uvicorn write to standard output is one JSON object, and so is a warning from any other library. A request writes one line, and every line written while a request is handled carries its id. Here is one, spread over several lines to fit the page:
 
 ```json
-{"time": "2026-11-30T04:28:26.806+00:00", "level": "INFO", "logger": "release_gate.requests", "event": "request", "request_id": "710f416b67d44d568e93e5d7cde09e32", "method": "POST", "path": "/api/gate", "route": "/api/gate", "status": 200, "ms": 1.69}
+{"time": "2026-11-30T04:28:26.806+00:00", "level": "INFO",
+ "logger": "release_gate.requests", "event": "request",
+ "request_id": "710f416b67d44d568e93e5d7cde09e32",
+ "method": "POST", "path": "/api/gate", "route": "/api/gate", "status": 200, "ms": 1.69}
 ```
 
 Errors are `"level": "ERROR"` lines with what is needed to find the cause: the file for a failed start, the history file for a storage error, the route and the traceback for a bug. This one is from CI, which starts the image once with `RELEASE_GATE_DATA=/nowhere`:
 
 ```json
-{"time": "2026-11-30T04:34:12.171+00:00", "level": "ERROR", "logger": "release_gate.api", "event": "startup failed", "error": "missing result file: /nowhere/results/f16.json", "data_dir": "/nowhere", "state_file": "/app/state/releases.json"}
+{"time": "2026-11-30T04:34:12.171+00:00", "level": "ERROR",
+ "logger": "release_gate.api", "event": "startup failed",
+ "error": "missing result file: /nowhere/results/f16.json",
+ "data_dir": "/nowhere", "state_file": "/app/state/releases.json"}
 ```
 
 ## Failure modes
