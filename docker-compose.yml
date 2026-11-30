@@ -2,7 +2,9 @@ services:
   release-gate:
     build: .
     ports:
-      - "8000:8000"
+      # Only this machine can reach it: there is no login, and anyone who reaches the
+      # port can promote and roll back.
+      - "127.0.0.1:8000:8000"
     volumes:
       # The release history survives a restart of the container.
       - release-state:/app/state
