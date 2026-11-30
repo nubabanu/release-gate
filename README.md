@@ -7,13 +7,31 @@ A small web app that answers one question for a model release:
 **May this candidate replace the current release, and if not, why?**
 
 On the real results of [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression) it says hold for the 4-bit q4_k_m: it answers 33 fewer of 1,034 Spider questions than f16 (59 lost, 26 gained, p = 0.00045), more than the 1-point policy allows, although it is 2.6 times as fast. q8_0 ships. q5_k_m gets "cannot tell": no loss is shown, but a 1-point loss could hide in that run.
-The paired numbers are in [`data/`](data/), the tests in [`tests/`](tests/) check them against the benchmark, and CI starts the Docker image on every push and asks it for the q4_k_m decision.
-
-To reproduce: `docker compose up --build`, then open <http://localhost:8000>; `pytest` runs the statistics, gate and API tests. Details under [How to run it](#how-to-run-it).
+The paired numbers are in [`data/`](data/), the tests in [`tests/`](tests/) check them against the benchmark, and CI starts the app with `docker compose` on every push and asks it for the q4_k_m decision.
 
 It reads benchmark result files, compares a candidate with the current release question by question, applies a release policy, and answers "ship", "hold" or "cannot tell" with its reasons in plain sentences. It keeps a release history with promote and rollback.
 
 The data is real. It comes from [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression), a benchmark of one language model (Qwen2.5-Coder-1.5B-Instruct) at four precisions: `f16`, `q8_0`, `q5_k_m` and `q4_k_m`. That benchmark measures the model. This app turns the measurements into a release decision. See [`data/PROVENANCE.md`](data/PROVENANCE.md).
+
+## Quick start
+
+With Docker, from a clean clone:
+
+```
+git clone https://github.com/zuhalsicim/release-gate.git
+cd release-gate
+docker compose up --build
+```
+
+On a fresh GitHub runner the build and start take about 25 seconds. Open <http://localhost:8000>. The page shows the current release (f16), the three candidates and the gate's decision for each. In a second terminal:
+
+```
+curl -s localhost:8000/readyz
+curl -s -X POST localhost:8000/api/gate -H 'content-type: application/json' \
+  -d '{"candidate":"q4_k_m","policy":{"max_accuracy_loss_points":1,"min_speedup":1.2,"max_peak_memory_gb":4,"significance_level":0.05}}'
+```
+
+The first says `{"status":"ready","problems":[]}`, the second `"decision":"hold"` with one reason per check. Ctrl+C stops the app; the release history stays in a Docker volume for the next start. `pytest` runs the tests (see [Tests](#tests)).
 
 ## The three decisions
 
@@ -45,28 +63,48 @@ Current release `f16`. Policy: at most 1 point of accuracy loss, at least 1.2 ti
 
 This is the point of the three-way answer: "no loss seen" is not the same as "no loss". The benchmark's own history shows why. A first run with 200 questions saw no significant loss for q4_k_m at all; the run with 1034 questions shows 3.2 points.
 
-## How to run it
+## Architecture
 
-With Docker:
-
+```mermaid
+flowchart LR
+    page["React page<br/>frontend/"] -- "/api/*" --> mw
+    ops["curl, Docker, Prometheus"] -- "/healthz /readyz /metrics" --> mw
+    subgraph process["one process: python -m release_gate"]
+        mw["ObservabilityMiddleware<br/>request id, JSON log line, metrics"] --> routes["api.py<br/>routes and error answers"]
+        files["data.py<br/>result files, read once at start"] --> routes
+        routes --> decide["compare.py, gate.py, stats.py<br/>the decision, no I/O"]
+        routes --> store["releases.py<br/>release history"]
+    end
+    store --> volume[("state/releases.json<br/>a Docker volume")]
 ```
-docker compose up --build
-```
 
-Then open <http://localhost:8000>. The release history is kept in a Docker volume.
+One process. At start it reads the eight result files, checks that they add up, and keeps them in memory; it calls nothing over the network after that. The decision is plain functions over those numbers. The only thing it writes is the release history: one JSON file, written under a lock to a temporary file that then replaces the old one. The API also serves the built page from `frontend/dist`, so page and API share one origin.
 
-Without Docker (Python 3.12 and Node 24):
+## Run it without Docker
+
+Python 3.12 and Node 24:
 
 ```
 python -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt        # on Windows: .venv\Scripts\pip
 cd frontend && npm ci && npm run build && cd ..
-.venv/bin/uvicorn --factory release_gate.api:create_app --port 8000
+.venv/bin/python -m release_gate
 ```
 
-The API serves the built frontend from `frontend/dist`. For frontend work, run the API as above and `npm run dev` in `frontend/`; Vite forwards `/api` to port 8000.
+It listens on <http://127.0.0.1:8000>. For frontend work, run the API as above and `npm run dev` in `frontend/`; Vite forwards `/api` to port 8000.
 
-Settings, all optional: `RELEASE_GATE_DATA` (folder with the result files, default `data/`), `RELEASE_GATE_STATE` (the release history file, default `state/releases.json`), `RELEASE_GATE_STATIC` (the built frontend, default `frontend/dist`). The first release is `f16`.
+## Configuration
+
+All optional, all environment variables.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `RELEASE_GATE_DATA` | `data/` | The folder with the result files. |
+| `RELEASE_GATE_STATE` | `state/releases.json`; in the image `/app/state/releases.json` | The release history. Its folder is created if it is missing. |
+| `RELEASE_GATE_STATIC` | `frontend/dist` | The built page. If the folder does not exist, the API runs alone. |
+| `RELEASE_GATE_HOST` | `127.0.0.1`; in the image `0.0.0.0` | The address to listen on. The port is 8000. |
+
+The first release is `f16`. The fixed values (5 s to shut down, the disk space readiness asks for) and their reasons are in [DECISIONS.md](DECISIONS.md).
 
 ## The API
 
@@ -78,21 +116,58 @@ Settings, all optional: `RELEASE_GATE_DATA` (folder with the result files, defau
 | `GET /api/releases` | The current release, the previous one, and the whole history, newest first. |
 | `POST /api/releases/promote` | Body: `variant`, `policy`, optional `override_reason`. Runs the gate against the current release. Refuses (409) anything but "ship" without an override reason; records the decision, the reasons and the override. |
 | `POST /api/releases/rollback` | Returns to the previous release; refuses (409) if there is none. |
-| `GET /healthz` | Liveness, the number of variants and the current release. |
+| `GET /healthz` | Liveness: the process answers. Also the number of variants and the current release. |
+| `GET /readyz` | Readiness: 200 when a promotion would work now; 503 with the problems when the history cannot be read or the disk has no room for the next write. |
 | `GET /metrics` | Request count and total latency per method, route and status, in the Prometheus text format. |
 
-Errors answer with `{"detail": "..."}` in plain words: 404 for an unknown variant, 400 for the same variant twice, 409 for a refused promotion or rollback, 422 for a malformed policy or query. Every request writes one JSON line to standard output.
+Errors answer with `{"detail": "..."}` in plain words: 404 for an unknown variant, 400 for the same variant twice, 409 for a refused promotion or rollback, 422 for a malformed policy or query, 503 when the release history cannot be read or saved, 500 for a bug.
 
-## What is tested
+Every response has an `X-Request-ID` header. A request that brings its own id (1 to 128 letters, digits or `. _ : -`) keeps it, so a proxy or another service can follow one request through its own log and this one.
 
-Run `pytest` and, in `frontend/`, `npm test`, `npm run typecheck` and `npm run lint`. GitHub Actions runs all of it on every push, plus `ruff`, and builds the Docker image, starts it and asks it for a gate decision.
+## Logs
+
+Every line on standard output is one JSON object, uvicorn's own lines included. A request writes one line, and every line written while a request is handled carries its id:
+
+```json
+{"time": "2026-11-30T04:28:26.806+00:00", "level": "INFO", "logger": "release_gate.requests", "event": "request", "request_id": "710f416b67d44d568e93e5d7cde09e32", "method": "POST", "path": "/api/gate", "route": "/api/gate", "status": 200, "ms": 1.69}
+```
+
+Errors are `"level": "ERROR"` lines with what is needed to find the cause: the file for a failed start, the history file for a storage error, the route and the traceback for a bug. This one is from CI, which starts the image once with `RELEASE_GATE_DATA=/nowhere`:
+
+```json
+{"time": "2026-11-30T04:34:12.171+00:00", "level": "ERROR", "logger": "release_gate.api", "event": "startup failed", "error": "missing result file: /nowhere/results/f16.json", "data_dir": "/nowhere", "state_file": "/app/state/releases.json"}
+```
+
+## Failure modes
+
+| What goes wrong | What the app does | What the log says |
+|---|---|---|
+| Bad input: an unknown variant, the same variant twice, a malformed policy, a body that is not JSON | 404, 400 or 422, with the reason in `detail`, for example `policy.min_speedup: Input should be greater than 0`. Nothing changes. | The request line with its status. |
+| A promotion the gate does not ship, without an override reason; a rollback with no previous release | 409 with the reason. Nothing changes. | The request line. |
+| A result file is missing, is not JSON, lacks a field or does not add up. The app loads no model file; these files are its model data. | It does not start: exit code 1. `docker compose up` shows the container exit, and the health check never passes. | One ERROR line `startup failed` with the file, `data_dir` and `state_file`. |
+| The release history cannot be read: deleted, not JSON, no permission | At start it does not start, as above. While running: 503 from `/healthz`, `/readyz` and every route that needs the history. `/api/candidates` and `/api/compare` keep answering. | ERROR `release history unavailable` with the reason, `state_file` and the request id. |
+| The disk fills up | `/readyz` turns 503 once less than the history's size plus 64 KiB is free, before a write fails. If a write fails anyway: 503 `the release history cannot be saved: No space left on device; nothing was changed`. The half-written temporary file is removed, and the old history is untouched. | ERROR `release history unavailable` with the request id. |
+| The process dies in the middle of a write | The history is the old file or the new one, never half of each: the write goes to a temporary file that replaces the old one in one step. | Nothing; the process is gone. |
+| A dependency is down | The app calls nothing over the network, and the result files are inside the image. The page depends on the API: when the API is down it says "Could not load the data" with the browser's reason, and a failed promotion or rollback shows the reason next to its button. Nothing retries on its own. | Nothing reaches the API, so nothing. |
+| A bug: an exception nobody expected | 500 `{"detail": "internal error; the log has the details under request id ..."}`. No traceback reaches the client. | ERROR `unhandled error` with the route, the request id and the traceback. |
+| SIGTERM: `docker compose stop`, Ctrl+C, Kubernetes | It stops taking connections, lets requests in flight finish for up to 5 s, and exits with code 0. | `Shutting down`, then `Application shutdown complete.` |
+
+The tests cover the first five rows and the bug; the `compose` job in CI covers the missing data, the shutdown and the restart.
+
+## Tests
+
+Run `pytest` and, in `frontend/`, `npm test`, `npm run typecheck` and `npm run lint`. GitHub Actions runs all of it on every push, plus the hooks in `.pre-commit-config.yaml` (ruff, typos, actionlint, zizmor, hadolint, gitleaks); CodeQL and pip-audit run on pull requests and on `main`.
 
 - **Statistics** (`tests/test_stats.py`): 59 lost and 26 gained give p = 0.00045; equal counts give 1; zero differing questions give 1 and "nothing can be seen"; the smallest detectable split equals the benchmark's README for 11, 34 and 85 differing questions; for every count from 6 to 119 the returned split is exactly the border of significance.
 - **Gate** (`tests/test_gate.py`): every branch of the decision on made-up variants.
-- **API** (`tests/test_api.py`): every route with the real data, including every error answer. The served numbers equal the benchmark's README table (647, 646, 653 and 614 of 1034; lost / gained 6 / 5, 14 / 20, 59 / 26; file size, memory and speed as rounded there). Promote with and without override, rollback, history after a restart, metrics and the log line.
+- **API** (`tests/test_api.py`): every route with the real data, including every error answer. The served numbers equal the benchmark's README table (647, 646, 653 and 614 of 1034; lost / gained 6 / 5, 14 / 20, 59 / 26; file size, memory and speed as rounded there). Promote with and without override, rollback, history after a restart, metrics and the log line. Readiness, a full disk (the write fails as the operating system fails it, and nothing changes), an unreadable history at start and while running.
+- **Result files** (`tests/test_data.py`): a missing file, a file that is not JSON, a missing field, answers that do not add up; each error names the file.
+- **Logs** (`tests/test_observability.py`): every line parses as JSON; the request id comes back, a caller's id is kept and a malformed one replaced; an exception in a route is a 500 with the id and an ERROR line with the traceback; uvicorn's lines are JSON too.
+- **Start** (`tests/test_main.py`): what `python -m release_gate` hands to uvicorn, and that missing data ends the start with exit code 1 and one line.
 - **Frontend** (Vitest and Testing Library): the decision badge for all three outcomes, the promote flow with and without override (including an empty reason and the keyboard), the lost-questions view, and the whole page against a fake API.
+- **The image** (job `compose` in `.github/workflows/ci.yml`): `docker compose up --build --wait` on a clean checkout, then health, readiness, the page, the q4_k_m decision, the request id and JSON logs; a promotion, a stop with exit code 0, a start that still has the promotion, and a start without data that exits with code 1.
 
-Not tested: the page in a real browser by an automated test, screen readers, several processes writing the same history file, load.
+Not tested: the page in a real browser by an automated test, screen readers, several processes writing the same history file, load, a disk that is really full (the tests raise the error the operating system would).
 
 ## Limits
 
@@ -101,7 +176,8 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 - **The gate compares the observed loss with the allowance.** It is not a formal non-inferiority test: a shown loss of 0.8 points under a 1-point policy is "ship", although the true loss could be somewhat larger. "Smallest net loss the run could see" takes the number of differing questions as observed.
 - **Speed and memory have no interval.** They are one measurement each; the gate treats them as exact.
 - **A JSON file is the store.** One process, one file, a lock and an atomic replace. Not for several instances.
-- **No authentication.** Anyone who can reach the app can promote and roll back. The history records the gate decision and the override reason, not a person.
+- **No authentication.** Anyone who can reach the app can promote and roll back. That is why it listens on localhost unless told otherwise, and why the compose file publishes the port on 127.0.0.1 only. The history records the gate decision and the override reason, not a person.
+- **Readiness is a snapshot.** The disk can fill between two checks; the write then fails with 503 as described above. `/healthz` reads the history too, because it reports the current release, so an unreadable history fails liveness as well as readiness.
 
 ## Files
 
@@ -111,12 +187,15 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 | `release_gate/data.py` | Reads the result files and checks that they agree with themselves. |
 | `release_gate/compare.py` | Pairs two variants question by question. |
 | `release_gate/gate.py` | The policy and the three decisions, with their reasons. |
-| `release_gate/releases.py` | The release history in a JSON file. |
-| `release_gate/observability.py` | Metrics and the request log line. |
+| `release_gate/releases.py` | The release history in a JSON file, and whether the next write would work. |
+| `release_gate/observability.py` | JSON log lines, the request id, metrics and the answer to an unexpected error. |
 | `release_gate/api.py` | The routes, error answers and the static frontend. |
+| `release_gate/__main__.py` | `python -m release_gate`: starts uvicorn, ends a failed start with exit code 1. |
 | `frontend/src/types.ts`, `frontend/src/api.ts` | The types of every API answer and the typed client. |
 | `frontend/src/App.tsx`, `frontend/src/components/` | The page. |
 | `scripts/copy_data.py` | Copies the result files from the benchmark repository again. |
+
+How to work on it: [AGENTS.md](AGENTS.md). Why each tool, setting and limit is what it is: [DECISIONS.md](DECISIONS.md).
 
 ## Licence
 

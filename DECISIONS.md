@@ -67,3 +67,57 @@ GitHub's code scanning for the Python code: injection, path traversal, unsafe de
 ### AGENTS.md
 
 The contributor guide (setup, checks, layout, rules for every change) is `AGENTS.md`, the file name that coding tools also read, so there is one guide for everyone. Rejected: rules spread over the README, where nobody looks for them before a change.
+
+## Running it
+
+### One JSON object per log line, with the standard library
+
+Every line on standard output is one JSON object: the time in UTC, the level, the logger, the event, the request id when there is one, and the fields of that line. uvicorn's own lines go through the same formatter (`LOGGING_CONFIG` in `observability.py`), so a log collector never meets plain text. `create_app` sets this up first, so even a failed start is logged this way. Rejected: structlog or python-json-logger, a dependency for about 30 lines; uvicorn's text format, which a machine can only read with a regular expression.
+
+### A request id on every response and every line
+
+Each request gets an id. It goes back in `X-Request-ID`, and a `ContextVar` attaches it to every line written while the request is handled, so no function has to pass it on. An id sent by a proxy or another service is kept if it is 1 to 128 letters, digits or `. _ : -`, the shapes of UUIDs and of the ids nginx and Envoy make; anything else is replaced, so a caller cannot put line breaks or long text into the log. Rejected: always a new id, which breaks the trail from one service to the next; any value the caller sends, which lets the caller write into the log.
+
+### A plain ASGI middleware
+
+`ObservabilityMiddleware` works on the ASGI messages directly. It adds the header to the message that starts the response, and when an exception arrives it knows whether a response has already begun, so it never sends a second one. It replaces `@app.middleware("http")`, which is Starlette's `BaseHTTPMiddleware`: that one copies every response through a stream between two tasks, and Starlette's documentation lists the problems this brings. results-api uses the same pattern.
+
+### An unexpected error answers 500 with the request id
+
+Before, an exception nobody expected came back as Starlette's plain text "Internal Server Error", and the page could only say "request failed with status 500". Now the answer is the usual `{"detail": ...}` and names the request id, and the ERROR line with the traceback carries the same id. Rejected: the traceback in the answer, which shows the code's insides to anyone who asks.
+
+### `python -m release_gate` starts the server
+
+`__main__.py` builds the app and hands it to `uvicorn.run`. A failed start (a missing result file, an unreadable history) is one JSON line and exit code 1, which Docker and Kubernetes understand. Started as `uvicorn --factory release_gate.api:create_app`, as before, the same failure was a Python traceback on stderr: uvicorn 0.32 catches only a `TypeError` from the factory. Rejected: the uvicorn command line with `--log-config`, which would make uvicorn's lines JSON but not the traceback.
+
+### Localhost unless told otherwise
+
+There is no login, so whoever reaches the port can promote and roll back. `python -m release_gate` listens on 127.0.0.1. The image sets `RELEASE_GATE_HOST=0.0.0.0`, because Docker's port mapping reaches the container from outside it, and `docker-compose.yml` publishes the port as `127.0.0.1:8000`, so the quick start is not on the network either. Rejected: 0.0.0.0 everywhere, which would put a laptop run on the network of whatever café it is in.
+
+### Liveness and readiness are two endpoints
+
+`/healthz` says the process answers. `/readyz` says a promotion would work now: the history can be read, and the disk has room for the next write. That room is the history's size plus `WRITE_HEADROOM_BYTES` (64 KiB), because a write puts a complete new copy next to the old file before it replaces it, and one event is under 2 KiB. An orchestrator restarts a process that fails liveness and only stops sending traffic to one that fails readiness; a nearly full disk is no reason to restart. `/healthz` also reads the history, because it reports the current release (its answer is pinned by a test), so an unreadable history fails both. Rejected: one endpoint for both; a readiness check that writes a test file, which would write every few seconds forever.
+
+### Docker's health check asks `/readyz`, every second while starting
+
+Docker has one health check, and `docker compose up --wait` waits for it, so there "healthy" should mean ready. `--start-interval=1s` checks every second during the first 30 s, so `--wait` returns about a second after the app answers instead of after the 30 s interval. It needs Docker Engine 25 (January 2024) or newer.
+
+### Shutdown waits up to 5 seconds for requests in flight
+
+On SIGTERM uvicorn stops taking connections, lets running requests finish for at most `GRACEFUL_SHUTDOWN_SECONDS` (5), runs the app's shutdown and exits with code 0. Docker kills 10 s after SIGTERM and Kubernetes after 30 s; 5 s stays inside both, and the slowest request takes milliseconds. The image starts Python directly (`CMD` in exec form), so the signal reaches uvicorn, not a shell. Rejected: uvicorn's default, no limit, where one open connection holds the stop until Docker kills the process.
+
+### A storage failure is a 503 that says nothing changed
+
+When the history cannot be read or written, the answer is 503 with the reason, and for a write "nothing was changed"; the half-written temporary file is removed, so a full disk gets that space back. 503 tells the client that the request was fine and may work later, which is true of a full disk. The reason in the answer is the operating system's (`No space left on device`), without the file's path; the path is in the log line. Rejected: 500, which says "bug"; 507 Insufficient Storage, a WebDAV code that clients do not treat in any special way.
+
+### A broken history stops the start
+
+If the history file exists but cannot be read, the app does not start, with exit code 1 and one log line. Rejected: starting anyway, which would pass every start check and then fail each request that needs the history.
+
+### Errors in result files name the file
+
+A result file that is not JSON or lacks a field used to stop the start with a bare `JSONDecodeError` or `KeyError`. Both are now a `DataError` that names the file and the field, like the missing-file error already did.
+
+### CI starts the app the way the README does
+
+The `compose` job runs `docker compose up --build --wait` on a clean checkout, the quick start's command. It asks for health, readiness, the page and the q4_k_m decision, checks that a request id comes back and that every log line parses as JSON, promotes q8_0, stops the app (exit code 0 and the shutdown line), starts it again and finds q8_0 still current, and starts it once with `RELEASE_GATE_DATA=/nowhere` (exit code 1, one `startup failed` line). It replaces the job that ran `docker build` and `docker run`, which tested neither the compose file nor the volume nor the shutdown. `jq`, which the job uses to read the answers, is already on GitHub's runners.

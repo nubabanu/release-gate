@@ -15,11 +15,11 @@ coverage run -m pytest -q && coverage report         # with coverage, as in CI
 pre-commit run --all-files                           # every hook, as CI runs them
 ```
 
-`docker compose up --build` starts the whole app on <http://localhost:8000>.
+`docker compose up --build` starts the whole app on <http://localhost:8000>; `python -m release_gate` starts it without Docker, after `npm run build` in `frontend/`.
 
 ## Layout
 
-- `release_gate/`: the FastAPI service: `api.py`, the decision in `gate.py`, the statistics in `stats.py`, the release history in `releases.py`.
+- `release_gate/`: the FastAPI service: `api.py`, the decision in `gate.py`, the statistics in `stats.py`, the release history in `releases.py`, logs and request ids in `observability.py`, the start in `__main__.py`.
 - `data/`: copies of sql-under-compression's result files, made by `scripts/copy_data.py`; `data/PROVENANCE.md` says where they come from.
 - `frontend/`: the React page, which the API serves from `frontend/dist`.
 - `tests/`: the tests. `Dockerfile` and `docker-compose.yml`: the image and how to start it. The release history goes to `state/`, which is not committed.
@@ -31,4 +31,5 @@ pre-commit run --all-files                           # every hook, as CI runs th
 - No dead code: no unused functions, arguments, settings or commented-out code.
 - Comments say why, not what: no section banners, no emoji, no docstrings that repeat the signature, no marketing words.
 - A new dependency, tool, limit or threshold gets a short entry in DECISIONS.md: why, and which alternative was rejected.
+- A change in how the app fails (a new error, status code or log line) updates the table under "Failure modes" in the README.
 - Commits are authored as `Zuhal Karadavut <94466074+zuhalsicim@users.noreply.github.com>`; a message says what changed and why, with no trailers.
