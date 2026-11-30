@@ -69,27 +69,52 @@ jobs:
       - name: Test
         run: npm test
 
-  image:
+  # The README's quick start on a clean checkout: build and start with one command, use
+  # it, stop it, start it again, and start it once with its data missing.
+  compose:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      URL: http://127.0.0.1:8000
+      POLICY: '{"max_accuracy_loss_points":1,"min_speedup":1.2,"max_peak_memory_gb":4,"significance_level":0.05}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the image
-        run: docker build -t release-gate .
-      - name: Start it and ask it for its health and one gate decision
+      - name: docker compose up, as in the README
+        run: docker compose up --build --detach --wait --wait-timeout 60
+      - name: Health, readiness, the page and one gate decision
         run: |
-          docker run -d --name release-gate -p 8000:8000 release-gate
-          for _ in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8000/healthz && break
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:8000/ | grep -q "<title>release-gate</title>"
-          curl -fsS -X POST http://127.0.0.1:8000/api/gate \
-            -H "content-type: application/json" \
-            -d '{"baseline":"f16","candidate":"q4_k_m","policy":{"max_accuracy_loss_points":1,"min_speedup":1.2,"max_peak_memory_gb":4,"significance_level":0.05}}' \
-            | grep -q '"decision":"hold"'
+          curl -fsS "$URL/healthz" | jq -e '.status == "ok"'
+          curl -fsS "$URL/readyz" | jq -e '.status == "ready"'
+          curl -fsS "$URL/" | grep -q "<title>release-gate</title>"
+          curl -fsS -X POST "$URL/api/gate" -H "content-type: application/json" \
+            -d "{\"baseline\":\"f16\",\"candidate\":\"q4_k_m\",\"policy\":$POLICY}" \
+            | jq -e '.decision == "hold"'
+      - name: The request id comes back and is in the log; every log line is JSON
+        run: |
+          curl -fsS -D headers.txt -o /dev/null -H "X-Request-ID: ci-$GITHUB_RUN_ID" "$URL/healthz"
+          grep -qi "^x-request-id: ci-$GITHUB_RUN_ID" headers.txt
+          docker compose logs --no-log-prefix release-gate > app.log
+          # jq stops with an error on the first line that is not JSON.
+          jq -e --arg id "ci-$GITHUB_RUN_ID" 'select(.request_id == $id) | .route == "/healthz"' app.log
+      - name: Stop cleanly, start again, the promotion is still there
+        run: |
+          curl -fsS -X POST "$URL/api/releases/promote" -H "content-type: application/json" \
+            -d "{\"variant\":\"q8_0\",\"policy\":$POLICY}" | jq -e '.current.variant == "q8_0"'
+          docker compose stop
+          container=$(docker compose ps --all --quiet release-gate)
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
+          docker compose logs --no-log-prefix release-gate | jq -e 'select(.event == "Application shutdown complete.")'
+          docker compose up --detach --wait --wait-timeout 60
+          curl -fsS "$URL/api/releases" | jq -e '.current.variant == "q8_0" and .previous.variant == "f16"'
+      - name: Missing data stops the start with exit code 1 and one JSON error line
+        run: |
+          code=0
+          docker compose run --rm --no-deps -e RELEASE_GATE_DATA=/nowhere release-gate > startup.log || code=$?
+          cat startup.log
+          test "$code" = 1
+          jq -e 'select(.event == "startup failed") | .error | startswith("missing result file")' startup.log
       - name: Container log
         if: always()
-        run: docker logs release-gate || true
+        run: docker compose logs --no-log-prefix || true
