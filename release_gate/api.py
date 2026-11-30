@@ -1,28 +1,27 @@
 """The HTTP API, and the built frontend served as static files."""
 
 import logging
+import logging.config
 import os
-import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from release_gate.compare import ComparisonError, compare
-from release_gate.data import Variant, load_variants
+from release_gate.data import DataError, Variant, load_variants
 from release_gate.gate import GateResult, Policy, decide
-from release_gate.observability import Metrics, make_middleware
-from release_gate.releases import ReleaseError, ReleaseStore
+from release_gate.observability import LOGGING_CONFIG, Metrics, ObservabilityMiddleware
+from release_gate.releases import ReleaseError, ReleaseStore, StorageError
 from release_gate.stats import wilson_interval
 
 ROOT = Path(__file__).resolve().parent.parent
 
-
-# ---- Request bodies ----------------------------------------------------------
+logger = logging.getLogger(__name__)
 
 
 class PolicyIn(BaseModel):
@@ -53,9 +52,6 @@ class PromoteIn(BaseModel):
     variant: str
     policy: PolicyIn
     override_reason: str | None = Field(default=None, max_length=500)
-
-
-# ---- Answers -----------------------------------------------------------------
 
 
 class CandidateOut(BaseModel):
@@ -137,25 +133,9 @@ class HealthOut(BaseModel):
     current_release: str
 
 
-# ---- Application -------------------------------------------------------------
-
-
-class _StdoutHandler(logging.Handler):
-    """Writes each record as one line to whatever sys.stdout is at that moment."""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        sys.stdout.write(self.format(record) + "\n")
-        sys.stdout.flush()
-
-
-def _configure_logging() -> None:
-    logger = logging.getLogger("release_gate.requests")
-    if not logger.handlers:
-        handler = _StdoutHandler()
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-        logger.propagate = False
+class ReadyOut(BaseModel):
+    status: Literal["ready", "not ready"]
+    problems: list[str]
 
 
 def _describe_errors(errors: Any) -> str:
@@ -172,24 +152,35 @@ def create_app(
     static_dir: Path | None = None,
     initial_release: str = "f16",
 ) -> FastAPI:
+    logging.config.dictConfig(LOGGING_CONFIG)
     data_dir = data_dir or Path(os.environ.get("RELEASE_GATE_DATA", ROOT / "data"))
     state_file = state_file or Path(os.environ.get("RELEASE_GATE_STATE", ROOT / "state" / "releases.json"))
     if static_dir is None:
         static_dir = Path(os.environ.get("RELEASE_GATE_STATIC", ROOT / "frontend" / "dist"))
 
-    variants = load_variants(data_dir)
-    if initial_release not in variants:
-        raise ValueError(f"unknown initial release {initial_release}")
-    store = ReleaseStore(state_file, initial_release)
+    try:
+        variants = load_variants(data_dir)
+        if initial_release not in variants:
+            raise ValueError(f"unknown initial release {initial_release}")
+        store = ReleaseStore(state_file, initial_release)
+    except (DataError, StorageError) as error:
+        logger.error(
+            "startup failed", extra={"error": str(error), "data_dir": str(data_dir), "state_file": str(state_file)}
+        )
+        raise
     metrics = Metrics()
-    _configure_logging()
 
-    app = FastAPI(title="release-gate", version="1.0.0")
-    app.middleware("http")(make_middleware(metrics))
+    app = FastAPI(title="release-gate", version="1.1.0")
+    app.add_middleware(ObservabilityMiddleware, metrics=metrics)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": _describe_errors(exc.errors())})
+
+    @app.exception_handler(StorageError)
+    async def storage_error(_: Request, exc: StorageError) -> JSONResponse:
+        logger.error("release history unavailable", extra={"error": str(exc), "state_file": str(state_file)})
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     def variant(name: str) -> Variant:
         if name not in variants:
@@ -217,6 +208,14 @@ def create_app(
     @app.get("/healthz")
     def healthz() -> HealthOut:
         return HealthOut(status="ok", variants=len(variants), current_release=store.current_variant())
+
+    @app.get("/readyz", responses={503: {"model": ReadyOut, "description": "A promotion or rollback would fail."}})
+    def readyz(response: Response) -> ReadyOut:
+        problems = store.problems()
+        if problems:
+            response.status_code = 503
+            return ReadyOut(status="not ready", problems=problems)
+        return ReadyOut(status="ready", problems=[])
 
     @app.get("/metrics", response_class=PlainTextResponse)
     def prometheus_metrics() -> PlainTextResponse:

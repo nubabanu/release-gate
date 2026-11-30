@@ -1,11 +1,16 @@
 """Every route, on the real data copied from the benchmark, with a fresh release history per test."""
 
+import errno
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from release_gate import releases
 from release_gate.api import create_app
+from release_gate.releases import StorageError
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 POLICY = {
@@ -20,9 +25,6 @@ POLICY = {
 def client(tmp_path: Path) -> TestClient:
     app = create_app(data_dir=DATA, state_file=tmp_path / "releases.json", static_dir=tmp_path / "no-frontend")
     return TestClient(app)
-
-
-# ---- The numbers equal the benchmark's README ---------------------------------
 
 
 def test_candidates_match_the_benchmark_table(client):
@@ -83,9 +85,6 @@ def test_lost_questions_show_both_answers(client):
     assert [q["index"] for q in body["lost_questions"]] == sorted(q["index"] for q in body["lost_questions"])
 
 
-# ---- The gate on the real data ---------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("candidate", "decision"),
     [("q8_0", "ship"), ("q5_k_m", "cannot tell"), ("q4_k_m", "hold")],
@@ -109,9 +108,6 @@ def test_gate_holds_a_candidate_that_is_too_slow(client):
     body = client.post("/api/gate", json={"baseline": "f16", "candidate": "q8_0", "policy": policy}).json()
     assert body["decision"] == "hold"
     assert body["checks"][1]["decision"] == "hold"
-
-
-# ---- Error answers ---------------------------------------------------------------
 
 
 def test_compare_unknown_variant(client):
@@ -174,9 +170,6 @@ def test_gate_missing_policy_field(client):
 def test_gate_body_is_not_json(client):
     answer = client.post("/api/gate", content="ship it", headers={"content-type": "application/json"})
     assert answer.status_code == 422
-
-
-# ---- Releases --------------------------------------------------------------------
 
 
 def test_the_first_release_is_f16(client):
@@ -281,13 +274,76 @@ def test_history_survives_a_restart(tmp_path):
     assert second.get("/api/releases").json()["current"]["variant"] == "q8_0"
 
 
-# ---- Operations ------------------------------------------------------------------
+def test_a_broken_history_stops_the_start(tmp_path):
+    state = tmp_path / "releases.json"
+    state.write_text("{", encoding="utf-8")
+    with pytest.raises(StorageError, match="not valid JSON"):
+        create_app(data_dir=DATA, state_file=state, static_dir=tmp_path / "none")
+
+
+def test_a_full_disk_changes_nothing(client, tmp_path, monkeypatch, capsys):
+    write_text = Path.write_text
+
+    def disk_full_on_temporary_files(path, *args, **kwargs):
+        if path.suffix != ".tmp":
+            return write_text(path, *args, **kwargs)
+        write_text(path, '{"hist', encoding="utf-8")  # the part that fitted
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", disk_full_on_temporary_files)
+    answer = client.post("/api/releases/promote", json={"variant": "q8_0", "policy": POLICY})
+    assert answer.status_code == 503
+    assert answer.json() == {
+        "detail": "the release history cannot be saved: No space left on device; nothing was changed"
+    }
+    assert client.get("/api/releases").json()["current"]["variant"] == "f16"
+    assert not (tmp_path / "releases.tmp").exists()
+    logged = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    [error] = [line for line in logged if line["level"] == "ERROR"]
+    assert error["event"] == "release history unavailable"
+    assert error["request_id"] == answer.headers["x-request-id"]
+    assert error["state_file"] == str(tmp_path / "releases.json")
+
+
+def test_an_unreadable_history_answers_503_and_the_benchmark_routes_keep_working(client, tmp_path):
+    (tmp_path / "releases.json").write_text("{", encoding="utf-8")
+    for route in ("/healthz", "/api/releases"):
+        answer = client.get(route)
+        assert answer.status_code == 503
+        assert answer.json() == {"detail": "the release history file is not valid JSON"}
+    assert client.post("/api/releases/rollback").status_code == 503
+    assert client.get("/api/candidates").status_code == 200
+    assert client.get("/api/compare", params={"baseline": "f16", "candidate": "q8_0"}).status_code == 200
 
 
 def test_healthz(client):
     answer = client.get("/healthz")
     assert answer.status_code == 200
     assert answer.json() == {"status": "ok", "variants": 4, "current_release": "f16"}
+
+
+def test_readyz(client):
+    answer = client.get("/readyz")
+    assert answer.status_code == 200
+    assert answer.json() == {"status": "ready", "problems": []}
+
+
+def test_readyz_before_the_disk_is_full(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(releases.shutil, "disk_usage", lambda _: SimpleNamespace(free=1000))
+    needed = (tmp_path / "releases.json").stat().st_size + releases.WRITE_HEADROOM_BYTES
+    answer = client.get("/readyz")
+    assert answer.status_code == 503
+    assert answer.json() == {
+        "status": "not ready",
+        "problems": [f"1000 bytes free for the release history; the next write needs {needed}"],
+    }
+
+
+def test_readyz_with_an_unreadable_history(client, tmp_path):
+    (tmp_path / "releases.json").write_text("{", encoding="utf-8")
+    answer = client.get("/readyz")
+    assert answer.status_code == 503
+    assert answer.json() == {"status": "not ready", "problems": ["the release history file is not valid JSON"]}
 
 
 def test_metrics_count_requests_per_route(client):

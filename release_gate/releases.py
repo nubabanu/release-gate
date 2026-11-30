@@ -15,14 +15,24 @@ supported.
 
 import json
 import os
+import shutil
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+# A write puts a complete new copy of the file next to the old one before it replaces
+# it, so it needs the file's size free, plus the new event. One event is under 2 KiB
+# (three generated reasons and an override reason of at most 500 characters).
+WRITE_HEADROOM_BYTES = 64 * 1024
+
 
 class ReleaseError(Exception):
     """The requested change to the release history is not allowed."""
+
+
+class StorageError(Exception):
+    """The release history file cannot be read or written."""
 
 
 def _now() -> str:
@@ -33,8 +43,10 @@ class ReleaseStore:
     def __init__(self, path: Path, initial_variant: str) -> None:
         self._path = path
         self._lock = threading.Lock()
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            # A history that cannot be read stops the start, instead of failing every request later.
+            self.view()
+        else:
             first = {
                 "id": 1,
                 "action": "initial",
@@ -49,12 +61,34 @@ class ReleaseStore:
             self._write({"history": [first], "active": [1]})
 
     def _read(self) -> dict[str, Any]:
-        return json.loads(self._path.read_text(encoding="utf-8"))
+        try:
+            return json.loads(self._path.read_text(encoding="utf-8"))
+        except OSError as error:
+            raise StorageError(f"the release history cannot be read: {error.strerror}") from error
+        except ValueError as error:
+            raise StorageError("the release history file is not valid JSON") from error
 
     def _write(self, state: dict[str, Any]) -> None:
         temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
-        os.replace(temporary, self._path)
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            os.replace(temporary, self._path)
+        except OSError as error:
+            temporary.unlink(missing_ok=True)
+            raise StorageError(f"the release history cannot be saved: {error.strerror}; nothing was changed") from error
+
+    def problems(self) -> list[str]:
+        """Say why the next promotion or rollback would fail. Empty when it would not."""
+        try:
+            self.view()
+        except StorageError as error:
+            return [str(error)]
+        needed = self._path.stat().st_size + WRITE_HEADROOM_BYTES
+        free = shutil.disk_usage(self._path.parent).free
+        if free < needed:
+            return [f"{free} bytes free for the release history; the next write needs {needed}"]
+        return []
 
     def view(self) -> dict[str, Any]:
         """Return the current release, the previous release and the whole history, newest first."""
