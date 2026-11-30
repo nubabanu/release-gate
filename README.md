@@ -72,7 +72,7 @@ the React page, curl, Docker's health check, Prometheus
        -> compare.py, gate.py,    the decision: plain functions, no I/O
           stats.py
        -> releases.py             the release history: a lock, a temporary file, one replace
-            -> state/releases.json        a Docker volume
+            -> state/releases.json (a Docker volume)
        <- data.py                 the eight result files, read and checked once at start
   -> frontend/dist                the built page, served as static files
 ```
