@@ -224,7 +224,7 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 | `frontend/src/App.tsx`, `frontend/src/components/` | The page. |
 | `scripts/copy_data.py` | Copies the result files from the benchmark repository again. |
 
-How to work on it: [AGENTS.md](AGENTS.md). Why each tool, setting and limit is what it is: [DECISIONS.md](DECISIONS.md).
+How to work on it: [CONTRIBUTING.md](CONTRIBUTING.md). Why each tool, setting and limit is what it is: [DECISIONS.md](DECISIONS.md).
 
 ## Licence
 

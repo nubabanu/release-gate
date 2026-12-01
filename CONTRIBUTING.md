@@ -29,7 +29,7 @@ pre-commit run --all-files                           # every hook, as CI runs th
 - Every number in the README comes from the files in `data/`, and the tests check them against the benchmark; never type a number by hand.
 - Result files are written by the code. Never edit one by hand; run the code again.
 - No dead code: no unused functions, arguments, settings or commented-out code.
-- Comments say why, not what: no section banners, no emoji, no docstrings that repeat the signature, no marketing words.
+- Comments say why the code does something, not what it does.
 - A new dependency, tool, limit or threshold gets a short entry in DECISIONS.md: why, and which alternative was rejected.
 - A change in how the app fails (a new error, status code or log line) updates the table under "Failure modes" in the README.
 - `mypy --strict`, `vulture` and `lint-imports` stay clean on every change.
