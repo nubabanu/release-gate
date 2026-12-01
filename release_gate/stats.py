@@ -4,6 +4,7 @@ All functions are exact and use only the standard library.
 """
 
 import math
+from statistics import NormalDist
 
 
 def wilson_interval(successes: int, trials: int, z: float = 1.96) -> tuple[float, float]:
@@ -38,7 +39,7 @@ def sign_test(lost: int, gained: int) -> float:
     smaller = min(lost, gained)
     one_side = sum(math.comb(tosses, heads) for heads in range(smaller + 1))
     # Python divides big integers exactly and rounds once, so this stays accurate for large counts.
-    return min(1.0, 2 * one_side / 2**tosses)
+    return min(1.0, 2 * one_side / (1 << tosses))
 
 
 def most_even_split_below(differing: int, level: float = 0.05) -> tuple[int, int] | None:
@@ -75,3 +76,50 @@ def smallest_detectable_net_loss(differing: int, level: float = 0.05) -> int | N
     if split is None:
         return None
     return split[0] - split[1]
+
+
+ZERO_TOL = 1e-15
+
+
+def _tango_score(delta: float, lost: int, gained: int, total: int) -> float:
+    """Tango's (1998) score statistic for H0: p_lost - p_gained = delta on paired binary outcomes."""
+    a = 2.0 * total
+    b = 2.0 * total * delta - (lost + gained) - (lost - gained) * delta
+    c = -gained * delta * (1.0 - delta)
+    disc = max(0.0, b * b - 4.0 * a * c)
+    q_hat = (-b + math.sqrt(disc)) / (2.0 * a)
+    q_hat = min(max(q_hat, 0.0, -delta), (1.0 - delta) / 2.0)
+    variance = (2.0 * q_hat + delta - delta * delta) / total
+    diff = (lost - gained) / total - delta
+    if variance <= 0.0:
+        return 0.0 if abs(diff) < ZERO_TOL else math.copysign(math.inf, diff)
+    return diff / math.sqrt(variance)
+
+
+def paired_loss_interval(lost: int, gained: int, total: int, level: float = 0.05) -> tuple[float, float]:
+    """Return Tango's (1 - level) score confidence interval for net accuracy loss, in percentage points.
+
+    Positive bounds mean the candidate loses accuracy against the baseline; negative bounds mean a gain.
+    Unlike raw differing counts, this interval stays wide on small samples even when zero answers differ.
+    """
+    if total <= 0 or lost < 0 or gained < 0 or lost + gained > total:
+        raise ValueError(f"invalid paired counts: lost={lost}, gained={gained}, total={total}")
+    if not 0 < level < 1:
+        raise ValueError(f"the significance level must be between 0 and 1, not {level}")
+    z = NormalDist().inv_cdf(1.0 - level / 2.0)
+
+    def solve(target: float) -> float:
+        lo, hi = -1.0 + 1e-12, 1.0 - 1e-12
+        if _tango_score(lo, lost, gained, total) < target:
+            return -1.0
+        if _tango_score(hi, lost, gained, total) > target:
+            return 1.0
+        for _ in range(64):
+            mid = 0.5 * (lo + hi)
+            if _tango_score(mid, lost, gained, total) > target:
+                lo = mid
+            else:
+                hi = mid
+        return 0.5 * (lo + hi)
+
+    return 100.0 * solve(z), 100.0 * solve(-z)

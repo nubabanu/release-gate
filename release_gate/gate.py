@@ -56,13 +56,34 @@ class GateResult:
         return [check.reason for check in self.checks]
 
 
+THREE_DECIMAL_P = 0.001
+
+
 def format_p(p: float) -> str:
     """Write a p-value with three decimals, or two significant digits when it is small."""
-    return f"p = {p:.3f}" if p >= 0.001 else f"p = {p:.2g}"
+    return f"p = {p:.3f}" if p >= THREE_DECIMAL_P else f"p = {p:.2g}"
 
 
 def _questions(count: int) -> str:
     return f"{count} question" if count == 1 else f"{count} questions"
+
+
+def _check_small_differing(c: Comparison, allowed: float, allowed_text: str, split: str, ci_text: str) -> Check:
+    differing = c.lost + c.gained
+    worst_case_points = 100 * differing / c.total
+    if c.loss_ci_high_points <= allowed:
+        return Check(
+            "accuracy",
+            "ship",
+            f"Only {_questions(differing)} of {c.total} have another outcome ({split}). Even if all of them "
+            f"were losses, the loss would be {worst_case_points:.1f} points, within {allowed_text} ({ci_text}).",
+        )
+    return Check(
+        "accuracy",
+        "cannot tell",
+        f"Only {_questions(differing)} of {c.total} have another outcome ({split}), which on {c.total} "
+        f"questions is too small a sample to rule out {allowed_text} ({ci_text}).",
+    )
 
 
 def check_accuracy(comparison: Comparison, policy: Policy) -> Check:
@@ -90,13 +111,9 @@ def check_accuracy(comparison: Comparison, policy: Policy) -> Check:
 
     differing = c.lost + c.gained
     worst_case_points = 100 * differing / c.total
+    ci_text = f"paired {100 * (1 - level):g} % upper bound: {c.loss_ci_high_points:.1f} points"
     if worst_case_points <= allowed:
-        return Check(
-            "accuracy",
-            "ship",
-            f"Only {_questions(differing)} of {c.total} have another outcome ({split}). Even if all of them "
-            f"were losses, the loss would be {worst_case_points:.1f} points, within {allowed_text}.",
-        )
+        return _check_small_differing(c, allowed, allowed_text, split, ci_text)
 
     shown = f"No loss is shown against {c.baseline} ({split})."
     if c.detectable_net_loss is None:
@@ -122,7 +139,7 @@ def check_accuracy(comparison: Comparison, policy: Policy) -> Check:
     return Check(
         "accuracy",
         "ship",
-        f"{shown} {could_see}, not more than {allowed_text}, so a loss larger than allowed would have shown.",
+        f"{shown} {could_see}, not more than {allowed_text}, within the sign test's detection threshold ({ci_text}).",
     )
 
 

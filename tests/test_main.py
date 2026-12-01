@@ -22,11 +22,13 @@ def environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def uvicorn_options(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(server.uvicorn, "run", lambda _app, **options: calls.append(options))
+    monkeypatch.setattr("release_gate.__main__.uvicorn.run", lambda _app, **options: calls.append(options))
     return calls
 
 
-def test_listens_on_localhost_and_shuts_down_gracefully(environment, uvicorn_options):
+def test_listens_on_localhost_and_shuts_down_gracefully(
+    environment: Path, uvicorn_options: list[dict[str, object]]
+) -> None:
     server.main()
     [options] = uvicorn_options
     assert (options["host"], options["port"]) == ("127.0.0.1", 8000)
@@ -35,15 +37,20 @@ def test_listens_on_localhost_and_shuts_down_gracefully(environment, uvicorn_opt
     assert options["log_config"] is None
 
 
-def test_the_host_comes_from_the_environment(environment, uvicorn_options, monkeypatch):
+def test_the_host_comes_from_the_environment(
+    environment: Path, uvicorn_options: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("RELEASE_GATE_HOST", "0.0.0.0")
     server.main()
     assert uvicorn_options[0]["host"] == "0.0.0.0"
 
 
 def test_missing_data_ends_the_start_with_exit_code_1_and_one_json_line(
-    environment, uvicorn_options, monkeypatch, capsys
-):
+    environment: Path,
+    uvicorn_options: list[dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.setenv("RELEASE_GATE_DATA", str(environment / "nowhere"))
     with pytest.raises(SystemExit) as stop:
         server.main()

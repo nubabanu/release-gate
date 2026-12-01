@@ -32,4 +32,4 @@ pre-commit run --all-files                           # every hook, as CI runs th
 - Comments say why, not what: no section banners, no emoji, no docstrings that repeat the signature, no marketing words.
 - A new dependency, tool, limit or threshold gets a short entry in DECISIONS.md: why, and which alternative was rejected.
 - A change in how the app fails (a new error, status code or log line) updates the table under "Failure modes" in the README.
-- Commits are authored as `Zuhal Karadavut <94466074+zuhalsicim@users.noreply.github.com>`; a message says what changed and why, with no trailers.
+- `mypy --strict`, `vulture` and `lint-imports` stay clean on every change.

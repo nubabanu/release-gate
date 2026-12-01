@@ -94,6 +94,8 @@ class ComparisonOut(BaseModel):
     significance_level: float
     detectable_net_loss: int | None
     detectable_net_loss_points: float | None
+    loss_ci_low_points: float
+    loss_ci_high_points: float
     lost_questions: list[LostQuestionOut]
 
 
@@ -263,6 +265,8 @@ def create_app(
             significance_level=level,
             detectable_net_loss=c.detectable_net_loss,
             detectable_net_loss_points=c.detectable_net_loss_points,
+            loss_ci_low_points=c.loss_ci_low_points,
+            loss_ci_high_points=c.loss_ci_high_points,
             lost_questions=[
                 LostQuestionOut(
                     index=q.index,

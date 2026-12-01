@@ -14,7 +14,50 @@ target-version = "py312"
 extend-exclude = ["frontend"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RET", "ARG", "ERA", "PL", "RUF", "C90", "PTH", "DTZ", "T20"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"release_gate/api.py" = ["C901", "PLR0915"]  # FastAPI app factory registers route closures in one scope
+"scripts/*" = ["T201", "PLR2004"]
+"tests/*" = ["PLR2004", "ARG001", "PLR0913"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["release_gate", "scripts", "tests"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["uvicorn", "uvicorn.*"]
+ignore_missing_imports = true
+
+[tool.vulture]
+paths = ["release_gate", "scripts", "tests"]
+min_confidence = 80
+
+[tool.importlinter]
+root_package = "release_gate"
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture inside release_gate"
+type = "layers"
+layers = [
+    "release_gate.__main__",
+    "release_gate.api",
+    "release_gate.gate | release_gate.releases | release_gate.observability",
+    "release_gate.compare",
+    "release_gate.data | release_gate.stats",
+]
+
+[tool.deptry]
+known_first_party = ["release_gate"]
+requirements_files = ["requirements.txt"]
+extend_exclude = ["frontend", "scripts", "tests"]
+ignore = ["DEP002", "DEP003"]
 
 [tool.coverage.run]
 branch = true

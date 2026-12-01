@@ -16,9 +16,13 @@ One file, `.pre-commit-config.yaml`, lists every check with a pinned version. Th
 
 One fast tool for lint, import order and formatting. It used to run as a step of the test job with ruff 0.8.6; now it runs once, in the pre-commit job, and `requirements-dev.txt` pins the same version as the hook (0.17.6). Rejected: flake8, isort and black, three tools for what ruff does alone.
 
-### No type checker yet
+### Static analysis: mypy --strict, vulture, import-linter and deptry
 
-On 29 Nov 2026 `mypy --strict` reported 79 errors in 7 of 14 files. 74 of them are missing type annotations (`no-untyped-def`, `no-untyped-call`, `type-arg`); the other 5 need reading one by one. Adding the annotations touches most functions, so it is a change of its own, reviewed on its own, not a lint fix. Until then mypy is not a hook.
+`mypy --strict` (with `pydantic.mypy`) checks `release_gate`, `scripts` and `tests` in CI. `vulture` at 80 % confidence fails on dead functions or unused attributes, `import-linter` enforces the five-layer internal boundary (`__main__` -> `api` -> `gate`/`releases`/`observability` -> `compare` -> `data`/`stats`), and `deptry` verifies that every imported package is declared in `requirements.txt`. Rejected: leaving `tests/` untyped, where fixture mismatches hide until runtime, and manual code review alone for layer inversions.
+
+### Tango paired score interval alongside the sign test
+
+When few or zero questions differ (`lost + gained = 0` on a 5-question smoke test), comparing the raw differing share `(lost + gained) / total` against the policy allowance would ship a candidate on zero statistical evidence. `stats.paired_loss_interval` computes Tango's (1998) asymptotic score confidence interval for the paired binary difference `p_lost - p_gained`, and `gate.check_accuracy` requires its `(1 - significance_level)` upper bound to stay within `max_accuracy_loss_points` before the low-differing-count shortcut can ship. On 500 identical answers the upper bound is 0.8 points (`ship` under a 1-point policy); on 5 identical answers it is 43.4 points (`cannot tell`). Note that `smallest_detectable_net_loss` is the sign test's critical border (~50 % detection power at the border itself), not a high-power non-inferiority bound; `/api/compare` now exposes `loss_ci_low_points` and `loss_ci_high_points` directly alongside it.
 
 ### typos
 

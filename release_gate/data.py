@@ -56,7 +56,8 @@ def _read(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise DataError(f"missing result file: {path}")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        parsed: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+        return parsed
     except ValueError as error:
         raise DataError(f"{path} is not valid JSON: {error}") from error
 

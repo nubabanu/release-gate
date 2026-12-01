@@ -79,7 +79,9 @@ class ReleaseStore:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
-            os.replace(temporary, self._path)
+            with temporary.open("r+", encoding="utf-8") as handle:
+                os.fsync(handle.fileno())
+            temporary.replace(self._path)
         except OSError as error:
             if temporary.exists():
                 temporary.unlink()
@@ -117,7 +119,7 @@ class ReleaseStore:
         }
 
     def current_variant(self) -> str:
-        return self.view()["current"]["variant"]
+        return str(self.view()["current"]["variant"])
 
     def promote(
         self,
@@ -163,7 +165,7 @@ class ReleaseStore:
         """Return to the previous release."""
         with self._lock:
             state = self._read()
-            if len(state["active"]) < 2:
+            if len(state["active"]) <= 1:
                 raise ReleaseError("there is no previous release to roll back to")
             events = {event["id"]: event for event in state["history"]}
             leaving = events[state["active"].pop()]

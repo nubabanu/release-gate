@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from release_gate.data import Answer, Variant
-from release_gate.stats import sign_test, smallest_detectable_net_loss
+from release_gate.stats import paired_loss_interval, sign_test, smallest_detectable_net_loss
 
 
 class ComparisonError(ValueError):
@@ -29,6 +29,8 @@ class Comparison:
     gained: int
     p_value: float
     detectable_net_loss: int | None
+    loss_ci_low_points: float
+    loss_ci_high_points: float
     lost_questions: list[LostQuestion]
 
     @property
@@ -62,13 +64,17 @@ def compare(baseline: Variant, candidate: Variant, level: float = 0.05) -> Compa
         elif after.correct and not before.correct:
             gained += 1
     lost = len(lost_questions)
+    total = len(baseline.answers)
+    ci_low, ci_high = paired_loss_interval(lost, gained, total, level)
     return Comparison(
         baseline=baseline.name,
         candidate=candidate.name,
-        total=len(baseline.answers),
+        total=total,
         lost=lost,
         gained=gained,
         p_value=sign_test(lost, gained),
         detectable_net_loss=smallest_detectable_net_loss(lost + gained, level),
+        loss_ci_low_points=ci_low,
+        loss_ci_high_points=ci_high,
         lost_questions=lost_questions,
     )

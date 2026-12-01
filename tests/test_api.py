@@ -4,6 +4,7 @@ import errno
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,7 +28,7 @@ def client(tmp_path: Path) -> TestClient:
     return TestClient(app)
 
 
-def test_candidates_match_the_benchmark_table(client):
+def test_candidates_match_the_benchmark_table(client: TestClient) -> None:
     answer = client.get("/api/candidates")
     assert answer.status_code == 200
     rows = {row["name"]: row for row in answer.json()}
@@ -58,7 +59,9 @@ def test_candidates_match_the_benchmark_table(client):
     ("candidate", "lost", "gained", "p_text"),
     [("q8_0", 6, 5, "1.000"), ("q5_k_m", 14, 20, "0.392"), ("q4_k_m", 59, 26, "0.00045")],
 )
-def test_compare_matches_the_benchmark_table(client, candidate, lost, gained, p_text):
+def test_compare_matches_the_benchmark_table(
+    client: TestClient, candidate: str, lost: int, gained: int, p_text: str
+) -> None:
     answer = client.get("/api/compare", params={"baseline": "f16", "candidate": candidate})
     assert answer.status_code == 200
     body = answer.json()
@@ -68,14 +71,14 @@ def test_compare_matches_the_benchmark_table(client, candidate, lost, gained, p_
     assert len(body["lost_questions"]) == lost
 
 
-def test_compare_gives_the_detectable_loss(client):
+def test_compare_gives_the_detectable_loss(client: TestClient) -> None:
     body = client.get("/api/compare", params={"baseline": "f16", "candidate": "q4_k_m"}).json()
     assert body["detectable_net_loss"] == 21
     assert round(body["detectable_net_loss_points"], 1) == 2.0
     assert round(body["net_change_points"], 1) == -3.2
 
 
-def test_lost_questions_show_both_answers(client):
+def test_lost_questions_show_both_answers(client: TestClient) -> None:
     body = client.get("/api/compare", params={"baseline": "f16", "candidate": "q4_k_m"}).json()
     first = body["lost_questions"][0]
     assert set(first) == {"index", "db_id", "baseline", "candidate"}
@@ -89,7 +92,7 @@ def test_lost_questions_show_both_answers(client):
     ("candidate", "decision"),
     [("q8_0", "ship"), ("q5_k_m", "cannot tell"), ("q4_k_m", "hold")],
 )
-def test_gate_under_a_one_point_policy(client, candidate, decision):
+def test_gate_under_a_one_point_policy(client: TestClient, candidate: str, decision: str) -> None:
     answer = client.post("/api/gate", json={"baseline": "f16", "candidate": candidate, "policy": POLICY})
     assert answer.status_code == 200
     body = answer.json()
@@ -98,47 +101,47 @@ def test_gate_under_a_one_point_policy(client, candidate, decision):
     assert len(body["reasons"]) == 3
 
 
-def test_gate_uses_the_current_release_as_default_baseline(client):
+def test_gate_uses_the_current_release_as_default_baseline(client: TestClient) -> None:
     body = client.post("/api/gate", json={"candidate": "q4_k_m", "policy": POLICY}).json()
     assert body["baseline"] == "f16"
 
 
-def test_gate_holds_a_candidate_that_is_too_slow(client):
+def test_gate_holds_a_candidate_that_is_too_slow(client: TestClient) -> None:
     policy = {**POLICY, "min_speedup": 2.0}
     body = client.post("/api/gate", json={"baseline": "f16", "candidate": "q8_0", "policy": policy}).json()
     assert body["decision"] == "hold"
     assert body["checks"][1]["decision"] == "hold"
 
 
-def test_compare_unknown_variant(client):
+def test_compare_unknown_variant(client: TestClient) -> None:
     answer = client.get("/api/compare", params={"baseline": "f16", "candidate": "q2_k"})
     assert answer.status_code == 404
     assert "unknown variant 'q2_k'" in answer.json()["detail"]
 
 
-def test_compare_same_variant_twice(client):
+def test_compare_same_variant_twice(client: TestClient) -> None:
     answer = client.get("/api/compare", params={"baseline": "q8_0", "candidate": "q8_0"})
     assert answer.status_code == 400
     assert "both q8_0" in answer.json()["detail"]
 
 
-def test_compare_missing_parameter(client):
+def test_compare_missing_parameter(client: TestClient) -> None:
     answer = client.get("/api/compare", params={"baseline": "f16"})
     assert answer.status_code == 422
     assert "candidate" in answer.json()["detail"]
 
 
-def test_compare_level_out_of_range(client):
+def test_compare_level_out_of_range(client: TestClient) -> None:
     answer = client.get("/api/compare", params={"baseline": "f16", "candidate": "q8_0", "level": 2})
     assert answer.status_code == 422
 
 
-def test_gate_unknown_variant(client):
+def test_gate_unknown_variant(client: TestClient) -> None:
     answer = client.post("/api/gate", json={"baseline": "f16", "candidate": "nope", "policy": POLICY})
     assert answer.status_code == 404
 
 
-def test_gate_same_variant_twice(client):
+def test_gate_same_variant_twice(client: TestClient) -> None:
     answer = client.post("/api/gate", json={"baseline": "f16", "candidate": "f16", "policy": POLICY})
     assert answer.status_code == 400
 
@@ -153,26 +156,26 @@ def test_gate_same_variant_twice(client):
         ({"surprise": 1}, "surprise"),
     ],
 )
-def test_gate_malformed_policy(client, change, field):
+def test_gate_malformed_policy(client: TestClient, change: dict[str, Any], field: str) -> None:
     policy = {**POLICY, **change}
     answer = client.post("/api/gate", json={"candidate": "q8_0", "policy": policy})
     assert answer.status_code == 422
     assert field in answer.json()["detail"]
 
 
-def test_gate_missing_policy_field(client):
+def test_gate_missing_policy_field(client: TestClient) -> None:
     policy = {key: value for key, value in POLICY.items() if key != "min_speedup"}
     answer = client.post("/api/gate", json={"candidate": "q8_0", "policy": policy})
     assert answer.status_code == 422
     assert "min_speedup" in answer.json()["detail"]
 
 
-def test_gate_body_is_not_json(client):
+def test_gate_body_is_not_json(client: TestClient) -> None:
     answer = client.post("/api/gate", content="ship it", headers={"content-type": "application/json"})
     assert answer.status_code == 422
 
 
-def test_the_first_release_is_f16(client):
+def test_the_first_release_is_f16(client: TestClient) -> None:
     body = client.get("/api/releases").json()
     assert body["current"]["variant"] == "f16"
     assert body["current"]["action"] == "initial"
@@ -180,7 +183,7 @@ def test_the_first_release_is_f16(client):
     assert len(body["history"]) == 1
 
 
-def test_promote_a_candidate_the_gate_ships(client):
+def test_promote_a_candidate_the_gate_ships(client: TestClient) -> None:
     answer = client.post("/api/releases/promote", json={"variant": "q8_0", "policy": POLICY})
     assert answer.status_code == 200
     body = answer.json()
@@ -192,14 +195,14 @@ def test_promote_a_candidate_the_gate_ships(client):
     assert body["previous"]["variant"] == "f16"
 
 
-def test_promote_refuses_hold_without_override(client):
+def test_promote_refuses_hold_without_override(client: TestClient) -> None:
     answer = client.post("/api/releases/promote", json={"variant": "q4_k_m", "policy": POLICY})
     assert answer.status_code == 409
     assert '"hold"' in answer.json()["detail"]
     assert client.get("/api/releases").json()["current"]["variant"] == "f16"
 
 
-def test_promote_refuses_cannot_tell_with_a_blank_override(client):
+def test_promote_refuses_cannot_tell_with_a_blank_override(client: TestClient) -> None:
     answer = client.post(
         "/api/releases/promote", json={"variant": "q5_k_m", "policy": POLICY, "override_reason": "   "}
     )
@@ -207,7 +210,7 @@ def test_promote_refuses_cannot_tell_with_a_blank_override(client):
     assert '"cannot tell"' in answer.json()["detail"]
 
 
-def test_promote_with_override_records_the_reason(client):
+def test_promote_with_override_records_the_reason(client: TestClient) -> None:
     reason = "Memory matters more than 3 points on this device."
     answer = client.post(
         "/api/releases/promote", json={"variant": "q4_k_m", "policy": POLICY, "override_reason": reason}
@@ -221,23 +224,23 @@ def test_promote_with_override_records_the_reason(client):
     assert len(current["reasons"]) == 3
 
 
-def test_promote_the_current_release_again(client):
+def test_promote_the_current_release_again(client: TestClient) -> None:
     answer = client.post("/api/releases/promote", json={"variant": "f16", "policy": POLICY})
     assert answer.status_code == 409
     assert "already the current release" in answer.json()["detail"]
 
 
-def test_promote_unknown_variant(client):
+def test_promote_unknown_variant(client: TestClient) -> None:
     answer = client.post("/api/releases/promote", json={"variant": "q1", "policy": POLICY})
     assert answer.status_code == 404
 
 
-def test_promote_malformed_policy(client):
+def test_promote_malformed_policy(client: TestClient) -> None:
     answer = client.post("/api/releases/promote", json={"variant": "q8_0", "policy": {"min_speedup": 1}})
     assert answer.status_code == 422
 
 
-def test_promote_compares_with_the_current_release(client):
+def test_promote_compares_with_the_current_release(client: TestClient) -> None:
     client.post("/api/releases/promote", json={"variant": "q8_0", "policy": POLICY})
     body = client.post(
         "/api/releases/promote", json={"variant": "q4_k_m", "policy": POLICY, "override_reason": "test"}
@@ -245,7 +248,7 @@ def test_promote_compares_with_the_current_release(client):
     assert body["current"]["baseline"] == "q8_0"
 
 
-def test_rollback_returns_to_the_previous_release(client):
+def test_rollback_returns_to_the_previous_release(client: TestClient) -> None:
     client.post("/api/releases/promote", json={"variant": "q8_0", "policy": POLICY})
     client.post("/api/releases/promote", json={"variant": "q4_k_m", "policy": POLICY, "override_reason": "test"})
     body = client.post("/api/releases/rollback").json()
@@ -260,13 +263,13 @@ def test_rollback_returns_to_the_previous_release(client):
     assert len(body["history"]) == 5
 
 
-def test_rollback_without_previous_release(client):
+def test_rollback_without_previous_release(client: TestClient) -> None:
     answer = client.post("/api/releases/rollback")
     assert answer.status_code == 409
     assert "no previous release" in answer.json()["detail"]
 
 
-def test_history_survives_a_restart(tmp_path):
+def test_history_survives_a_restart(tmp_path: Path) -> None:
     state = tmp_path / "releases.json"
     first = TestClient(create_app(data_dir=DATA, state_file=state, static_dir=tmp_path / "none"))
     first.post("/api/releases/promote", json={"variant": "q8_0", "policy": POLICY})
@@ -283,17 +286,19 @@ def test_history_survives_a_restart(tmp_path):
         ('{"history": [], "active": []}', "expected shape"),
     ],
 )
-def test_a_broken_history_stops_the_start(tmp_path, content, reason):
+def test_a_broken_history_stops_the_start(tmp_path: Path, content: str, reason: str) -> None:
     state = tmp_path / "releases.json"
     state.write_text(content, encoding="utf-8")
     with pytest.raises(StorageError, match=reason):
         create_app(data_dir=DATA, state_file=state, static_dir=tmp_path / "none")
 
 
-def test_a_full_disk_changes_nothing(client, tmp_path, monkeypatch, capsys):
+def test_a_full_disk_changes_nothing(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     write_text = Path.write_text
 
-    def disk_full_on_temporary_files(path, *args, **kwargs):
+    def disk_full_on_temporary_files(path: Path, *args: Any, **kwargs: Any) -> int:
         if path.suffix != ".tmp":
             return write_text(path, *args, **kwargs)
         write_text(path, '{"hist', encoding="utf-8")  # the part that fitted
@@ -314,7 +319,9 @@ def test_a_full_disk_changes_nothing(client, tmp_path, monkeypatch, capsys):
     assert error["state_file"] == str(tmp_path / "releases.json")
 
 
-def test_an_unreadable_history_answers_503_and_the_benchmark_routes_keep_working(client, tmp_path):
+def test_an_unreadable_history_answers_503_and_the_benchmark_routes_keep_working(
+    client: TestClient, tmp_path: Path
+) -> None:
     (tmp_path / "releases.json").write_text("{", encoding="utf-8")
     for route in ("/healthz", "/api/releases"):
         answer = client.get(route)
@@ -325,20 +332,20 @@ def test_an_unreadable_history_answers_503_and_the_benchmark_routes_keep_working
     assert client.get("/api/compare", params={"baseline": "f16", "candidate": "q8_0"}).status_code == 200
 
 
-def test_healthz(client):
+def test_healthz(client: TestClient) -> None:
     answer = client.get("/healthz")
     assert answer.status_code == 200
     assert answer.json() == {"status": "ok", "variants": 4, "current_release": "f16"}
 
 
-def test_readyz(client):
+def test_readyz(client: TestClient) -> None:
     answer = client.get("/readyz")
     assert answer.status_code == 200
     assert answer.json() == {"status": "ready", "problems": []}
 
 
-def test_readyz_before_the_disk_is_full(client, tmp_path, monkeypatch):
-    monkeypatch.setattr(releases.shutil, "disk_usage", lambda _: SimpleNamespace(free=1000))
+def test_readyz_before_the_disk_is_full(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("release_gate.releases.shutil.disk_usage", lambda _: SimpleNamespace(free=1000))
     needed = (tmp_path / "releases.json").stat().st_size + releases.WRITE_HEADROOM_BYTES
     answer = client.get("/readyz")
     assert answer.status_code == 503
@@ -348,21 +355,21 @@ def test_readyz_before_the_disk_is_full(client, tmp_path, monkeypatch):
     }
 
 
-def test_readyz_when_the_folder_is_not_writable(client, monkeypatch):
-    monkeypatch.setattr(releases.os, "access", lambda *_: False)
+def test_readyz_when_the_folder_is_not_writable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("release_gate.releases.os.access", lambda *_: False)
     answer = client.get("/readyz")
     assert answer.status_code == 503
     assert answer.json()["problems"] == ["the folder of the release history is not writable"]
 
 
-def test_readyz_with_an_unreadable_history(client, tmp_path):
+def test_readyz_with_an_unreadable_history(client: TestClient, tmp_path: Path) -> None:
     (tmp_path / "releases.json").write_text("{", encoding="utf-8")
     answer = client.get("/readyz")
     assert answer.status_code == 503
     assert answer.json() == {"status": "not ready", "problems": ["the release history file is not valid JSON"]}
 
 
-def test_metrics_count_requests_per_route(client):
+def test_metrics_count_requests_per_route(client: TestClient) -> None:
     client.get("/api/candidates")
     client.get("/api/candidates")
     client.get("/api/compare", params={"baseline": "f16", "candidate": "nope"})
@@ -373,7 +380,7 @@ def test_metrics_count_requests_per_route(client):
     assert 'release_gate_request_duration_seconds_count{method="GET",route="/api/candidates",status="200"} 2' in text
 
 
-def test_serves_the_frontend_when_it_is_built(tmp_path):
+def test_serves_the_frontend_when_it_is_built(tmp_path: Path) -> None:
     static = tmp_path / "dist"
     static.mkdir()
     (static / "index.html").write_text("<!doctype html><title>release-gate</title>", encoding="utf-8")

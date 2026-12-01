@@ -58,7 +58,7 @@ Current release `f16`. Policy: at most 1 point of accuracy loss, at least 1.2 ti
 (`f16` itself answered 647 correctly.)
 
 - **q4_k_m: hold.** It answers 33 fewer questions correctly (3.2 points). Fair coin tosses split 59 to 26 or more unevenly with p = 0.00045. The loss is shown, and it is more than the 1 point allowed. It is 2.6 times as fast as f16; the gate still holds it.
-- **q8_0: ship.** No loss is shown (6 lost, 5 gained). With 11 differing questions, a net loss of 9 questions (0.9 points) would already have been significant. A loss larger than 1 point would have shown, and it did not.
+- **q8_0: ship.** No loss is shown (6 lost, 5 gained). With 11 differing questions, a net loss of 9 questions (0.9 points) would already have been significant, within the 1-point threshold (paired 95 % score upper bound: 0.8 points).
 - **q5_k_m: cannot tell.** No loss is shown either; it even gained more than it lost. But with 34 differing questions, the test needs a net loss of 14 questions (1.4 points) before it can call a loss significant. A loss of 1 point could hide in this run. Under a 1.5-point policy the gate says "ship".
 
 This is the point of the three-way answer: "no loss seen" is not the same as "no loss". The benchmark's own history shows why. A first run with 200 questions saw no significant loss for q4_k_m at all; the run with 1034 questions shows 3.2 points.
