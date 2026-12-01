@@ -46,7 +46,7 @@ root_package = "release_gate"
 name = "Layered architecture inside release_gate"
 type = "layers"
 layers = [
-    "release_gate.__main__",
+    "release_gate.__main__ | release_gate.cli",
     "release_gate.api",
     "release_gate.gate | release_gate.releases | release_gate.observability",
     "release_gate.compare",

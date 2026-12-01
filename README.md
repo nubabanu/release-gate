@@ -2,6 +2,8 @@
 
 [![ci](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml)
 
+**Live demo:** [HF Space](https://huggingface.co/spaces/ZuhalSicim/release-gate) · **Project page & proof:** [zuhalsicimkaradavut.com/projects/release-gate](https://zuhalsicimkaradavut.com/projects/release-gate/) · **Author:** [Zuhal Karadavut (Zuhal Sicim · @zuhalsicim)](https://zuhalsicimkaradavut.com)
+
 A small web app that answers one question for a model release:
 
 **May this candidate replace the current release, and if not, why?**
@@ -91,6 +93,27 @@ cd frontend && npm ci && npm run build && cd ..
 ```
 
 It listens on <http://127.0.0.1:8000>. For frontend work, run the API as above and `npm run dev` in `frontend/`; Vite forwards `/api` to port 8000.
+
+## Command line and GitHub Action
+
+`python -m release_gate.cli` runs the same paired sign-test and Tango score-interval gate without FastAPI or uvicorn (Python 3.12 standard library only). Exit codes: `0` for `ship`, `1` for `hold` or bad input, `2` for `cannot tell` (`0` with `--allow-cannot-tell`).
+
+On the committed benchmark folder, or on any two JSON / JSONL per-question files:
+
+```bash
+python -m release_gate.cli --data-dir data --candidate q4_k_m
+python -m release_gate.cli --baseline-file base.jsonl --candidate-file cand.jsonl --max-accuracy-loss-points 1.0
+```
+
+In GitHub Actions, `action.yml` runs directly on the runner's Python, exposes `decision`, `lost`, `gained`, `net-loss-points`, `p-value`, `loss-ci-low-points` and `loss-ci-high-points`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`:
+
+```yaml
+- uses: zuhalsicim/release-gate@v1
+  with:
+    baseline-file: results/f16.json
+    candidate-file: results/q4_k_m.json
+    max-accuracy-loss-points: "1.0"
+```
 
 ## Configuration
 
@@ -196,6 +219,7 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 | `release_gate/observability.py` | JSON log lines, the request id, metrics and the answer to an unexpected error. |
 | `release_gate/api.py` | The routes, error answers and the static frontend. |
 | `release_gate/__main__.py` | `python -m release_gate`: starts uvicorn, ends a failed start with exit code 1. |
+| `release_gate/cli.py`, `action.yml` | Command-line gate and composite GitHub Action on per-question JSON / JSONL files. |
 | `frontend/src/types.ts`, `frontend/src/api.ts` | The types of every API answer and the typed client. |
 | `frontend/src/App.tsx`, `frontend/src/components/` | The page. |
 | `scripts/copy_data.py` | Copies the result files from the benchmark repository again. |

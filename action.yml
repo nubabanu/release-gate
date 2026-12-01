@@ -1,0 +1,103 @@
+name: "Release Gate for Model Evals"
+author: "Zuhal Karadavut (ZuhalSicim)"
+description: "Paired exact sign-test & Tango score-interval CI gate for LLM evaluations: returns ship, hold, or cannot tell."
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  baseline-file:
+    description: "Path to baseline per-question JSON or JSONL result file."
+    required: true
+  candidate-file:
+    description: "Path to candidate per-question JSON or JSONL result file."
+    required: true
+  baseline-name:
+    description: "Optional display name for the baseline model."
+    required: false
+    default: ""
+  candidate-name:
+    description: "Optional display name for the candidate model."
+    required: false
+    default: ""
+  max-accuracy-loss-points:
+    description: "Maximum allowed accuracy drop in percentage points."
+    required: false
+    default: "1.0"
+  min-speedup:
+    description: "Minimum required speedup ratio when tokens_per_second is present in both files."
+    required: false
+    default: "1.2"
+  max-peak-memory-gb:
+    description: "Maximum allowed peak memory in GB when peak_memory_bytes is present."
+    required: false
+    default: "4.0"
+  significance-level:
+    description: "Two-sided exact sign-test significance threshold."
+    required: false
+    default: "0.05"
+  allow-cannot-tell:
+    description: "Exit 0 instead of 2 when the sample is too small to rule out max-accuracy-loss-points."
+    required: false
+    default: "false"
+
+outputs:
+  decision:
+    description: "Gate decision: ship, hold, or cannot tell."
+    value: ${{ steps.gate.outputs.decision }}
+  lost:
+    description: "Questions baseline answered right and candidate answered wrong."
+    value: ${{ steps.gate.outputs.lost }}
+  gained:
+    description: "Questions candidate answered right and baseline answered wrong."
+    value: ${{ steps.gate.outputs.gained }}
+  net-loss-points:
+    description: "Net accuracy loss in percentage points."
+    value: ${{ steps.gate.outputs.net_loss_points }}
+  p-value:
+    description: "Exact two-sided sign-test p-value."
+    value: ${{ steps.gate.outputs.p_value }}
+  loss-ci-low-points:
+    description: "Lower bound of paired Tango score interval for accuracy loss (points)."
+    value: ${{ steps.gate.outputs.loss_ci_low_points }}
+  loss-ci-high-points:
+    description: "Upper bound of paired Tango score interval for accuracy loss (points)."
+    value: ${{ steps.gate.outputs.loss_ci_high_points }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: gate
+      name: Run Release Gate
+      shell: bash
+      env:
+        RG_ACTION_PATH: ${{ github.action_path }}
+        RG_BASELINE_FILE: ${{ inputs.baseline-file }}
+        RG_CANDIDATE_FILE: ${{ inputs.candidate-file }}
+        RG_BASELINE_NAME: ${{ inputs.baseline-name }}
+        RG_CANDIDATE_NAME: ${{ inputs.candidate-name }}
+        RG_MAX_LOSS: ${{ inputs.max-accuracy-loss-points }}
+        RG_MIN_SPEEDUP: ${{ inputs.min-speedup }}
+        RG_MAX_MEM_GB: ${{ inputs.max-peak-memory-gb }}
+        RG_ALPHA: ${{ inputs.significance-level }}
+        RG_ALLOW_CANNOT_TELL: ${{ inputs.allow-cannot-tell }}
+      run: |
+        set -euo pipefail
+        args=(
+          --baseline-file "$RG_BASELINE_FILE"
+          --candidate-file "$RG_CANDIDATE_FILE"
+          --max-accuracy-loss-points "$RG_MAX_LOSS"
+          --min-speedup "$RG_MIN_SPEEDUP"
+          --max-peak-memory-gb "$RG_MAX_MEM_GB"
+          --significance-level "$RG_ALPHA"
+        )
+        if [[ -n "$RG_BASELINE_NAME" ]]; then
+          args+=(--baseline-name "$RG_BASELINE_NAME")
+        fi
+        if [[ -n "$RG_CANDIDATE_NAME" ]]; then
+          args+=(--candidate-name "$RG_CANDIDATE_NAME")
+        fi
+        if [[ "$RG_ALLOW_CANNOT_TELL" == "true" ]]; then
+          args+=(--allow-cannot-tell)
+        fi
+        PYTHONPATH="$RG_ACTION_PATH" python3 -m release_gate.cli "${args[@]}"
