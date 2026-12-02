@@ -38,3 +38,7 @@ updates:
     groups:
       frontend:
         patterns: ["*"]
+    ignore:
+      # typescript-eslint 8.x supports typescript >= 4.8.4 < 6.1.0
+      - dependency-name: typescript
+        versions: [">= 6.1.0"]
