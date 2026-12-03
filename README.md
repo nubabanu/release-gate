@@ -1,12 +1,36 @@
 # release-gate
 
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-Release%20Gate%20for%20Model%20Evals-blue?logo=github)](https://github.com/marketplace/actions/release-gate-for-model-evals)
 [![ci](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Live demo:** [HF Space](https://huggingface.co/spaces/ZuhalSicim/release-gate) · **Project page & proof:** [zuhalsicimkaradavut.com/projects/release-gate](https://zuhalsicimkaradavut.com/projects/release-gate/) · **Author:** [Zuhal Karadavut (Zuhal Sicim · @zuhalsicim)](https://zuhalsicimkaradavut.com)
+**GitHub Action:** [GitHub Marketplace](https://github.com/marketplace/actions/release-gate-for-model-evals) · **Live demo:** [HF Space](https://huggingface.co/spaces/ZuhalSicim/release-gate) · **Project page & proof:** [zuhalsicimkaradavut.com/projects/release-gate](https://zuhalsicimkaradavut.com/projects/release-gate/) · **Author:** [Zuhal Karadavut (Zuhal Sicim · @zuhalsicim)](https://zuhalsicimkaradavut.com)
 
-A small web app that answers one question for a model release:
+A zero-dependency CLI, composite **GitHub Action (`zuhalsicim/release-gate@v1`)**, and web app that answers one question for a model release:
 
 **May this candidate replace the current release, and if not, why?**
+
+## GitHub Action (CI Gate in 1 Minute)
+
+Drop this step into any pull-request workflow to gate model, prompt, or quantization changes using an exact two-sided sign test and paired Tango score intervals (outputs `ship`, `hold`, or `cannot tell` plus a `$GITHUB_STEP_SUMMARY` report):
+
+```yaml
+- name: Gate candidate model against baseline
+  uses: zuhalsicim/release-gate@v1
+  with:
+    baseline-file: evals/baseline.jsonl
+    candidate-file: evals/candidate.jsonl
+    max-accuracy-loss-points: "1.0"
+    min-speedup: "1.2"
+    max-peak-memory-gb: "4.0"
+    significance-level: "0.05"
+```
+
+Or run the zero-dependency CLI locally with Python 3.12+:
+
+```bash
+python -m release_gate.cli --baseline-file data/f16.json --candidate-file data/q4_k_m.json
+```
 
 On the real results of [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression) it says hold for the 4-bit q4_k_m: it answers 33 fewer of 1,034 Spider questions than f16 (59 lost, 26 gained, p = 0.00045), more than the 1-point policy allows, although it is 2.6 times as fast. q8_0 ships. q5_k_m gets "cannot tell": no loss is shown, but a 1-point loss could hide in that run.
 The paired numbers are in [`data/`](data/), the tests in [`tests/`](tests/) check them against the benchmark, and CI starts the app with `docker compose` on every push and asks it for the q4_k_m decision.
