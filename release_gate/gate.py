@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """The release gate: turn a comparison and a policy into "ship", "hold" or "cannot tell".
 
 Three checks run: accuracy, speed and memory. Each gives its own decision and

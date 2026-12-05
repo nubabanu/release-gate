@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 // The shape of every answer of the API. They mirror the Pydantic models in release_gate/api.py.
 
 export type Decision = "ship" | "hold" | "cannot tell";

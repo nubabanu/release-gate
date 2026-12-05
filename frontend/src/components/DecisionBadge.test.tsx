@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 import { render, screen } from "@testing-library/react";
 import { DecisionBadge, GateDecision } from "./DecisionBadge";
 import type { Decision } from "../types";

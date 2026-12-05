@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 import type { Candidate, Comparison, GateResult, Policy, Releases } from "./types";
 
 /** An answer of the API with a status other than 2xx. `message` is the API's own explanation. */

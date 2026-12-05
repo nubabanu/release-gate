@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api as defaultApi, type Api } from "./api";
 import { CandidateTable } from "./components/CandidateTable";

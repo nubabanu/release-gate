@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 // Small, made-up answers in the shapes of ./types, close to the real data.
 import type { Candidate, Comparison, GateResult, Policy, Releases } from "../types";
 

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Result files that are missing or broken stop the start with an error that names the file."""
 
 import json

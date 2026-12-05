@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Statistics for comparing two model versions on the same questions.
 
 All functions are exact and use only the standard library.

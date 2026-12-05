@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 import type { Comparison } from "../types";
 
 /** The questions the baseline answered correctly and the candidate did not, both answers side by side. */

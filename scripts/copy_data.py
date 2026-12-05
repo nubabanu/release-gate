@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Copy the benchmark result files that release-gate reads into data/.
 
 Usage: python scripts/copy_data.py PATH_TO_SQL_UNDER_COMPRESSION

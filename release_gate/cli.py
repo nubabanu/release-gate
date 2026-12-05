@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Run the release gate from the command line or a CI workflow without starting the web server."""
 
 import argparse

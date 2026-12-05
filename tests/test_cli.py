@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Command-line gate (`python -m release_gate.cli`) on the real benchmark and standalone JSON/JSONL files."""
 
 import json

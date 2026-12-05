@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 import { gigabytes, percent, points, pValue } from "../format";
 import type { Candidate, Comparison, GateResult } from "../types";
 import { DecisionBadge } from "./DecisionBadge";

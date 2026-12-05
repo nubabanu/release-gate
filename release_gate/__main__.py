@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Serve the app with uvicorn: `python -m release_gate`. This is what the container runs."""
 
 import os

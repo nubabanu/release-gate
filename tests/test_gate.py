@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """The gate on made-up variants, so every branch can be reached on purpose."""
 
 from typing import Any

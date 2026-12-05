@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zuhal Karadavut
+
 import { render, screen, within } from "@testing-library/react";
 import { LostQuestions } from "./LostQuestions";
 import { comparison } from "../test/fixtures";

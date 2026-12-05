@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """JSON log lines with a request id, request metrics, and the answer to an unexpected error.
 
 Every log line is one JSON object on standard output, from this app and from

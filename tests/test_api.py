@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Every route, on the real data copied from the benchmark, with a fresh release history per test."""
 
 import errno

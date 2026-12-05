@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Zuhal Karadavut
+
 """Read the benchmark result files into plain objects.
 
 Two runs are combined, as in the benchmark's own table: size, memory and speed
