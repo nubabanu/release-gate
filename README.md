@@ -252,6 +252,10 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 
 How to work on it: [CONTRIBUTING.md](CONTRIBUTING.md). Why each tool, setting and limit is what it is: [DECISIONS.md](DECISIONS.md).
 
+## Formal verification (Lean 4)
+
+The core decision invariants of this gating model (never returning `ship` on tiny samples or zero discordant pairs, monotonicity under additional regressions, and exact McNemar binomial symmetry) are machine-checked constructively in [`Finitum/Epistemology.lean`](https://github.com/Scientia-finita/proofs/blob/main/Finitum/Epistemology.lean) (0 `sorry`, 0 `Classical.choice`).
+
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). The result files in `data/` come from [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression), also MIT.
