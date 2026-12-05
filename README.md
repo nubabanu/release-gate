@@ -10,6 +10,8 @@ A zero-dependency CLI, composite **GitHub Action (`zuhalsicim/release-gate@v1`)*
 
 **May this candidate replace the current release, and if not, why?**
 
+![release-gate: Paired Statistical CI Gate (Ship / Hold / Cannot Tell)](assets/release_gate_decisions.png)
+
 ## GitHub Action (CI Gate in 1 Minute)
 
 Drop this step into any pull-request workflow to gate model, prompt, or quantization changes using an exact two-sided sign test and paired Tango score intervals (outputs `ship`, `hold`, or `cannot tell` plus a `$GITHUB_STEP_SUMMARY` report):
