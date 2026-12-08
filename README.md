@@ -2,7 +2,7 @@
 
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-Release%20Gate%20for%20Model%20Evals-blue?logo=github)](https://github.com/marketplace/actions/release-gate-for-model-evals)
 [![ci](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/zuhalsicim/release-gate/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **GitHub Action:** [GitHub Marketplace](https://github.com/marketplace/actions/release-gate-for-model-evals) · **Live demo:** [HF Space](https://huggingface.co/spaces/ZuhalSicim/release-gate) · **Project page & proof:** [zuhalsicimkaradavut.com/projects/release-gate](https://zuhalsicimkaradavut.com/projects/release-gate/) · **Author:** [Zuhal Karadavut (Zuhal Sicim · @zuhalsicim)](https://zuhalsicimkaradavut.com)
 
