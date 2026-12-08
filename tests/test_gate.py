@@ -3,13 +3,16 @@
 
 """The gate on made-up variants, so every branch can be reached on purpose."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from release_gate.compare import ComparisonError, compare
-from release_gate.data import Answer, Variant
-from release_gate.gate import Check, GateResult, Policy, decide, format_p
+from release_gate.data import Answer, Variant, load_variants
+from release_gate.gate import Check, GateResult, Policy, decide, describe_non_inferiority, format_p
+
+DATA = Path(__file__).resolve().parent.parent / "data"
 
 POLICY = Policy(max_accuracy_loss_points=1.0, min_speedup=1.2, max_peak_memory_gb=4.0, significance_level=0.05)
 
@@ -81,12 +84,38 @@ def test_identical_answers_on_large_sample_are_ship() -> None:
     result = gate(*pair(500, 0, 0))
     assert accuracy_check(result).decision == "ship"
     assert "Only 0 questions" in result.reasons[0]
+    assert result.non_inferiority.decision == "non-inferior"
 
 
 def test_small_sample_with_zero_differences_is_cannot_tell() -> None:
     result = gate(*pair(5, 0, 0))
     assert accuracy_check(result).decision == "cannot tell"
     assert "too small a sample" in result.reasons[0]
+    assert result.non_inferiority.decision == "inconclusive"
+
+
+def test_a_shown_loss_inside_the_allowance_can_still_be_inconclusive() -> None:
+    # 8 losses and no gains on 1,000 questions is 0.8 points. The sign test shows
+    # it, and 0.8 is inside a 1-point allowance, so the gate ships. The exact
+    # tests do not show that the true loss is below 1 point.
+    result = gate(*pair(1000, 8, 0))
+    assert result.decision == "ship"
+    assert "significant, but within the allowed 1 point" in result.reasons[0]
+    assert result.non_inferiority.decision == "inconclusive"
+    assert "Not a regulatory non-inferiority claim" in describe_non_inferiority(result.non_inferiority)
+
+
+@pytest.mark.parametrize(
+    ("candidate", "gate_label", "ni_label"),
+    [("q8_0", "ship", "non-inferior"), ("q5_k_m", "cannot tell", "non-inferior"), ("q4_k_m", "hold", "inferior")],
+)
+def test_committed_files_keep_the_gate_and_add_a_non_inferiority_decision(
+    candidate: str, gate_label: str, ni_label: str
+) -> None:
+    variants = load_variants(DATA)
+    result = gate(variants["f16"], variants[candidate])
+    assert result.decision == gate_label
+    assert result.non_inferiority.decision == ni_label
 
 
 def test_few_differing_questions_within_the_allowance_are_ship() -> None:

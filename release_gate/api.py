@@ -112,6 +112,7 @@ class GateOut(BaseModel):
     baseline: str
     candidate: str
     decision: Literal["ship", "hold", "cannot tell"]
+    non_inferiority: Literal["non-inferior", "inferior", "inconclusive"]
     reasons: list[str]
     checks: list[CheckOut]
 
@@ -205,6 +206,7 @@ def create_app(
             baseline=result.baseline,
             candidate=result.candidate,
             decision=result.decision,
+            non_inferiority=result.non_inferiority.decision,
             reasons=result.reasons,
             checks=[CheckOut(name=c.name, decision=c.decision, reason=c.reason) for c in result.checks],
         )

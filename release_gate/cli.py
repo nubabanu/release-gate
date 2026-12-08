@@ -5,6 +5,7 @@
 
 import argparse
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -19,13 +20,16 @@ from release_gate.gate import (
     Decision,
     GateResult,
     Policy,
+    assess_non_inferiority,
     check_accuracy,
     check_memory,
     check_speed,
+    describe_non_inferiority,
     format_p,
 )
 
 EXIT_CODES: dict[Decision, int] = {"ship": 0, "hold": 1, "cannot tell": 2}
+_MAX_ACCURACY_LOSS_POINTS = 100.0
 
 
 @dataclass(frozen=True)
@@ -155,11 +159,14 @@ def load_result_file(path: Path, name: str | None = None) -> tuple[Variant, bool
 
 
 def _validate_policy(policy: Policy) -> None:
-    if policy.max_accuracy_loss_points < 0:
-        raise DataError("max-accuracy-loss-points must be 0 or greater")
-    if policy.min_speedup <= 0:
+    if (
+        not math.isfinite(policy.max_accuracy_loss_points)
+        or not 0 <= policy.max_accuracy_loss_points <= _MAX_ACCURACY_LOSS_POINTS
+    ):
+        raise DataError("max-accuracy-loss-points must be between 0 and 100")
+    if not math.isfinite(policy.min_speedup) or policy.min_speedup <= 0:
         raise DataError("min-speedup must be greater than 0")
-    if policy.max_peak_memory_gb <= 0:
+    if not math.isfinite(policy.max_peak_memory_gb) or policy.max_peak_memory_gb <= 0:
         raise DataError("max-peak-memory-gb must be greater than 0")
     if not (0 < policy.significance_level < 1):
         raise DataError("significance-level must be strictly between 0 and 1")
@@ -187,6 +194,8 @@ def render_markdown(result: GateResult, comparison: Comparison, level: float = 0
         "| Check | Decision | Reason |",
         "|---|---|---|",
         *(f"| {check.name} | **{check.decision}** | {check.reason} |" for check in result.checks),
+        "",
+        describe_non_inferiority(result.non_inferiority),
     ]
     return "\n".join(lines)
 
@@ -204,6 +213,9 @@ def render_json(result: GateResult, comparison: Comparison) -> str:
         "loss_ci_high_points": round(comparison.loss_ci_high_points, 4),
         "p_value": comparison.p_value,
         "detectable_net_loss": comparison.detectable_net_loss,
+        "non_inferiority": result.non_inferiority.decision,
+        "non_inferior_p": result.non_inferiority.non_inferior_p,
+        "inferior_p": result.non_inferiority.inferior_p,
         "checks": [{"name": check.name, "decision": check.decision, "reason": check.reason} for check in result.checks],
     }
     return json.dumps(payload, indent=2)
@@ -224,6 +236,7 @@ def _write_github_integrations(result: GateResult, comparison: Comparison, markd
             handle.write(f"p_value={comparison.p_value:.6g}\n")
             handle.write(f"loss_ci_low_points={comparison.loss_ci_low_points:.4f}\n")
             handle.write(f"loss_ci_high_points={comparison.loss_ci_high_points:.4f}\n")
+            handle.write(f"non_inferiority={result.non_inferiority.decision}\n")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -301,7 +314,13 @@ def run(argv: Sequence[str] | None = None) -> int:
         return 1
 
     decision = max((check.decision for check in checks), key=lambda d: SEVERITY[d])
-    result = GateResult(baseline=baseline.name, candidate=candidate.name, decision=decision, checks=checks)
+    result = GateResult(
+        baseline=baseline.name,
+        candidate=candidate.name,
+        decision=decision,
+        checks=checks,
+        non_inferiority=assess_non_inferiority(comparison, policy),
+    )
     markdown = render_markdown(result, comparison, level=policy.significance_level)
     output = render_json(result, comparison) if args.output_format == "json" else markdown
     sys.stdout.write(f"{output}\n")

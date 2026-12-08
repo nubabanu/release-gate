@@ -92,14 +92,19 @@ def test_lost_questions_show_both_answers(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize(
-    ("candidate", "decision"),
-    [("q8_0", "ship"), ("q5_k_m", "cannot tell"), ("q4_k_m", "hold")],
+    ("candidate", "decision", "non_inferiority"),
+    [
+        ("q8_0", "ship", "non-inferior"),
+        ("q5_k_m", "cannot tell", "non-inferior"),
+        ("q4_k_m", "hold", "inferior"),
+    ],
 )
-def test_gate_under_a_one_point_policy(client: TestClient, candidate: str, decision: str) -> None:
+def test_gate_under_a_one_point_policy(client: TestClient, candidate: str, decision: str, non_inferiority: str) -> None:
     answer = client.post("/api/gate", json={"baseline": "f16", "candidate": candidate, "policy": POLICY})
     assert answer.status_code == 200
     body = answer.json()
     assert body["decision"] == decision
+    assert body["non_inferiority"] == non_inferiority
     assert [check["name"] for check in body["checks"]] == ["accuracy", "speed", "memory"]
     assert len(body["reasons"]) == 3
 

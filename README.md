@@ -91,6 +91,14 @@ Current release `f16`. Policy: at most 1 point of accuracy loss, at least 1.2 ti
 
 This is the point of the three-way answer: "no loss seen" is not the same as "no loss". The benchmark's own history shows why. A first run with 200 questions saw no significant loss for q4_k_m at all; the run with 1034 questions shows 3.2 points.
 
+### An additional non-inferiority decision
+
+Ship, hold and cannot tell stay as they are, and the exit code follows only those three. Beside them, two exact one-sided tests on the paired disagreements (the questions the two versions answered differently) return a separate decision: **non-inferior**, **inferior** or **inconclusive**. One test asks whether the true loss is at least the allowance, and the other asks whether it is at most the allowance. Rejecting the first gives non-inferior, rejecting the second gives inferior, and when neither is rejected the result is inconclusive. Both tests assume that paired disagreements are independent with the same loss probability. Correlated or repeated questions break that assumption, leaving the non-inferiority result uncalibrated while ship, hold, cannot tell and the exit code stay unaffected.
+
+On the committed results, with the 1-point policy, that additional decision is non-inferior for q8_0, non-inferior for q5_k_m, and inferior for q4_k_m. q5_k_m is "cannot tell" and "non-inferior" together. "Cannot tell" means the sign test could not have detected a 1-point loss. "Non-inferior" means the one-sided test rejects a true loss of 1 point or more, using the observed gain. A shown loss of 0.8 points can still be "ship" and "inconclusive" together: on 1,000 questions, 8 losses and no gains are significant and inside a 1-point allowance, and the exact tests still do not show that the true loss is below 1 point.
+
+The page keeps showing ship, hold or cannot tell. The additional decision is in the API answer (`non_inferiority`) and in the command-line report. It is not a regulatory non-inferiority claim. The margin and the level are the release policy, not a pre-registered analysis.
+
 ## Architecture
 
 ```text
@@ -131,7 +139,7 @@ python -m release_gate.cli --data-dir data --candidate q4_k_m
 python -m release_gate.cli --baseline-file base.jsonl --candidate-file cand.jsonl --max-accuracy-loss-points 1.0
 ```
 
-In GitHub Actions, `action.yml` runs directly on the runner's Python, exposes `decision`, `lost`, `gained`, `net-loss-points`, `p-value`, `loss-ci-low-points` and `loss-ci-high-points`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`:
+In GitHub Actions, `action.yml` runs directly on the runner's Python, exposes `decision`, `lost`, `gained`, `net-loss-points`, `p-value`, `loss-ci-low-points`, `loss-ci-high-points` and `non-inferiority`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`:
 
 ```yaml
 - uses: zuhalsicim/release-gate@v1
@@ -160,7 +168,7 @@ The first release is `f16`. The fixed values (5 s to shut down, the disk space r
 |---|---|
 | `GET /api/candidates` | Every variant: file size, peak memory, tokens per second, correct / total, accuracy with its Wilson 95 % interval. |
 | `GET /api/compare?baseline=&candidate=&level=0.05` | The paired comparison: lost, gained, sign test p, the smallest net loss the run could have seen at `level`, and every lost question with both SQL answers. |
-| `POST /api/gate` | Body: `candidate`, optional `baseline` (default: the current release) and `policy` (`max_accuracy_loss_points`, `min_speedup`, `max_peak_memory_gb`, `significance_level`). Answer: the decision, one reason per check. |
+| `POST /api/gate` | Body: `candidate`, optional `baseline` (default: the current release) and `policy` (`max_accuracy_loss_points`, `min_speedup`, `max_peak_memory_gb`, `significance_level`). Answer: the decision, one reason per check, and `non_inferiority` (`non-inferior`, `inferior` or `inconclusive`). The additional label does not change `decision`. |
 | `GET /api/releases` | The current release, the previous one, and the whole history, newest first. |
 | `POST /api/releases/promote` | Body: `variant`, `policy`, optional `override_reason`. Runs the gate against the current release. Refuses (409) anything but "ship" without an override reason; records the decision, the reasons and the override. |
 | `POST /api/releases/rollback` | Returns to the previous release; refuses (409) if there is none. |
@@ -212,8 +220,8 @@ The tests cover the first five rows and the bug; the `compose` job in CI covers 
 
 Run `pytest` and, in `frontend/`, `npm test`, `npm run typecheck` and `npm run lint`. GitHub Actions runs all of it on every push, plus the hooks in `.pre-commit-config.yaml` (ruff, typos, actionlint, zizmor, hadolint, gitleaks); CodeQL and pip-audit run on pull requests and on `main`.
 
-- **Statistics** (`tests/test_stats.py`): 59 lost and 26 gained give p = 0.00045; equal counts give 1; zero differing questions give 1 and "nothing can be seen"; the smallest detectable split equals the benchmark's README for 11, 34 and 85 differing questions; for every count from 6 to 119 the returned split is exactly the border of significance.
-- **Gate** (`tests/test_gate.py`): every branch of the decision on made-up variants.
+- **Statistics** (`tests/test_stats.py`): 59 lost and 26 gained give p = 0.00045; equal counts give 1; zero differing questions give 1 and "nothing can be seen"; the smallest detectable split equals the benchmark's README for 11, 34 and 85 differing questions; for every count from 6 to 119 the returned split is exactly the border of significance. The additional non-inferiority decision is checked on small fixed tables, including 8 losses out of 8 at a zero margin, and on the published counts 6/5, 14/20 and 59/26.
+- **Gate** (`tests/test_gate.py`): every branch of the decision on made-up variants. The committed files stay q8_0 ship, q5_k_m cannot tell and q4_k_m hold, and the additional decision on those files is non-inferior, non-inferior and inferior. A shown loss of 0.8 points on a made-up run of 1,000 questions still ships and is inconclusive.
 - **API** (`tests/test_api.py`): every route with the real data, including every error answer. The served numbers equal the benchmark's README table (647, 646, 653 and 614 of 1034; lost / gained 6 / 5, 14 / 20, 59 / 26; file size, memory and speed as rounded there). Promote with and without override, rollback, history after a restart, metrics. Readiness, a full disk (the write fails as the operating system fails it, and nothing changes), a folder that is not writable, an unreadable history at start and while running.
 - **Result files** (`tests/test_data.py`): a missing file, a file that is not JSON, a missing field, a file of the wrong shape, answers that do not add up; each error names the file.
 - **Logs** (`tests/test_observability.py`): every line parses as JSON; the request id comes back, a caller's id is kept and a malformed one replaced; an exception in a route is a 500 with the id and an ERROR line with the traceback; uvicorn's lines and other libraries' warnings are JSON too.
@@ -227,7 +235,7 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 
 - **One model, one dataset.** Four precisions of one small model on the 1034 questions of the Spider development set. The gate's logic is general; these numbers are not.
 - **The data is a copy.** The files in `data/` are copies of another repository's result files. Size, memory and speed come from a 200-question run on one shared 2-CPU machine; accuracy from a run with all 1034 questions. See [`data/PROVENANCE.md`](data/PROVENANCE.md) and the benchmark's own limits.
-- **The gate compares the observed loss with the allowance.** It is not a formal non-inferiority test: a shown loss of 0.8 points under a 1-point policy is "ship", although the true loss could be somewhat larger. "Smallest net loss the run could see" takes the number of differing questions as observed.
+- **Ship, hold and cannot tell compare the observed loss with the allowance.** That rule is not a formal non-inferiority test: a shown loss of 0.8 points under a 1-point policy is "ship", although the true loss could be somewhat larger. "Smallest net loss the run could see" takes the number of differing questions as observed. An additional decision runs two exact one-sided tests on the paired disagreements and returns "non-inferior", "inferior" or "inconclusive". It does not change ship, hold or cannot tell. It is still not a regulatory non-inferiority claim.
 - **Speed and memory have no interval.** They are one measurement each; the gate treats them as exact.
 - **A JSON file is the store.** One process, one file, a lock and an atomic replace. Not for several instances.
 - **No authentication.** Anyone who can reach the app can promote and roll back. That is why it listens on localhost unless told otherwise, and why the compose file publishes the port on 127.0.0.1 only. The history records the gate decision and the override reason, not a person.
@@ -237,10 +245,10 @@ Not tested: the page in a real browser by an automated test, screen readers, sev
 
 | File | What it does |
 |---|---|
-| `release_gate/stats.py` | Wilson interval, exact sign test, smallest split and net loss the test can see. |
+| `release_gate/stats.py` | Wilson interval, exact sign test, Tango interval, smallest split the test can see, and the additional exact non-inferiority decision. |
 | `release_gate/data.py` | Reads the result files and checks that they agree with themselves. |
 | `release_gate/compare.py` | Pairs two variants question by question. |
-| `release_gate/gate.py` | The policy and the three decisions, with their reasons. |
+| `release_gate/gate.py` | The policy, the three decisions, and the additional non-inferiority decision. |
 | `release_gate/releases.py` | The release history in a JSON file, and whether the next write would work. |
 | `release_gate/observability.py` | JSON log lines, the request id, metrics and the answer to an unexpected error. |
 | `release_gate/api.py` | The routes, error answers and the static frontend. |
