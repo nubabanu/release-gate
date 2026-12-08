@@ -139,20 +139,26 @@ def paired_loss_interval(lost: int, gained: int, total: int, level: float = 0.05
 # golden-section refinement, so a reported p-value is the largest value found.
 _BETA_FPMIN = 1e-300
 _BETA_EPS = 3e-14
-_BETA_MAX_ITERATIONS = 200
+_BETA_MAX_ITERATIONS = 10_000
 _LOG_FLOOR = -700.0
+_PMF_UNDERFLOW = 1e-306
+_HALF = 0.5
 _GRID_POINTS = 65
 _GOLDEN_ITERATIONS = 30
-_WINDOW_SDS = 12.0
+_WINDOW_SDS = 8.5
 _WINDOW_PAD = 8.0
 _FULL_SUPPORT_LIMIT = 64
 _NUISANCE_GAMMA_CAP = 0.001
-_ROOT_ITERATIONS = 80
+_ROOT_ITERATIONS = 64
 _OMITTED_MASS_LIMIT = 1e-9
 _PSI_TOLERANCE = 1e-10
 _MAX_MARGIN_POINTS = 100.0
 
 NonInferiorityDecision = Literal["non-inferior", "inferior", "inconclusive"]
+
+
+class _BetaConvergenceError(ValueError):
+    """Raised when the incomplete beta continued fraction does not converge."""
 
 
 @dataclass(frozen=True)
@@ -166,17 +172,8 @@ class NonInferiority:
     level: float
 
 
-def _lentz_update(c: float, d: float, h: float, numerator: float) -> tuple[float, float, float, float]:
-    """One Lentz step. The last value is the factor just applied to `h`."""
-    d = 1.0 + numerator * d
-    if abs(d) < _BETA_FPMIN:
-        d = _BETA_FPMIN
-    c = 1.0 + numerator / c
-    if abs(c) < _BETA_FPMIN:
-        c = _BETA_FPMIN
-    d = 1.0 / d
-    factor = d * c
-    return c, d, h * factor, factor
+def _nonzero(value: float) -> float:
+    return _BETA_FPMIN if -_BETA_FPMIN < value < _BETA_FPMIN else value
 
 
 def _betacf(a: float, b: float, x: float) -> float:
@@ -185,19 +182,22 @@ def _betacf(a: float, b: float, x: float) -> float:
     qap = a + 1.0
     qam = a - 1.0
     c = 1.0
-    d = 1.0 - qab * x / qap
-    if abs(d) < _BETA_FPMIN:
-        d = _BETA_FPMIN
-    d = 1.0 / d
+    d = 1.0 / _nonzero(1.0 - qab * x / qap)
     h = d
     for m in range(1, _BETA_MAX_ITERATIONS + 1):
         doubled = 2 * m
-        c, d, h, _factor = _lentz_update(c, d, h, m * (b - m) * x / ((qam + doubled) * (a + doubled)))
+        first = m * (b - m) * x / ((qam + doubled) * (a + doubled))
+        d = 1.0 / _nonzero(1.0 + first * d)
+        c = _nonzero(1.0 + first / c)
+        h *= d * c
         second = -(a + m) * (qab + m) * x / ((a + doubled) * (qap + doubled))
-        c, d, h, factor = _lentz_update(c, d, h, second)
-        if abs(factor - 1.0) < _BETA_EPS:
+        d = 1.0 / _nonzero(1.0 + second * d)
+        c = _nonzero(1.0 + second / c)
+        factor = d * c
+        h *= factor
+        if -_BETA_EPS < factor - 1.0 < _BETA_EPS:
             return h
-    raise ValueError("the incomplete beta continued fraction did not converge")
+    raise _BetaConvergenceError("the incomplete beta continued fraction did not converge")
 
 
 def _regularized_incomplete_beta(a: float, b: float, x: float) -> float:
@@ -207,8 +207,11 @@ def _regularized_incomplete_beta(a: float, b: float, x: float) -> float:
     if x >= 1.0:
         return 1.0
     log_prefix = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1.0 - x)
-    prefix = 0.0 if log_prefix < _LOG_FLOOR else math.exp(log_prefix)
-    if x < (a + 1.0) / (a + b + 2.0):
+    use_direct = x < (a + 1.0) / (a + b + 2.0)
+    if log_prefix < _LOG_FLOOR:
+        return 0.0 if use_direct else 1.0
+    prefix = math.exp(log_prefix)
+    if use_direct:
         return prefix * _betacf(a, b, x) / a
     return 1.0 - prefix * _betacf(b, a, 1.0 - x) / b
 
@@ -235,12 +238,14 @@ def _binom_p_for_cdf(successes_at_most: int, trials: int, target: float) -> floa
     low = 0.0
     high = 1.0
     for _ in range(_ROOT_ITERATIONS):
-        mid = 0.5 * (low + high)
+        mid = _HALF * (low + high)
+        if mid in (low, high):
+            break
         if _binom_cdf(successes_at_most, trials, mid) > target:
             low = mid
         else:
             high = mid
-    return 0.5 * (low + high)
+    return _HALF * (low + high)
 
 
 def _clopper_pearson(successes: int, trials: int, gamma: float) -> tuple[float, float]:
@@ -288,28 +293,212 @@ def _window_bounds(total: int, psi: float, full: bool) -> tuple[int, int]:
     return max(0, math.floor(mean - radius)), min(total, math.ceil(mean + radius))
 
 
+def _discordant_weights(total: int, low: int, high: int, psi: float) -> tuple[list[float], float]:
+    """Return Binomial(total, psi) probabilities on [low, high] and the exact omitted mass."""
+    omitted = _binom_cdf(low - 1, total, psi) + (1.0 - _binom_cdf(high, total, psi))
+    raw = [0.0] * (high - low + 1)
+    mode = min(high, max(low, int((total + 1) * psi)))
+    raw[mode - low] = 1.0
+    odds = psi / (1.0 - psi)
+    inv_odds = (1.0 - psi) / psi
+    current = 1.0
+    for discordant in range(mode + 1, high + 1):
+        current *= (total - discordant + 1) / discordant * odds
+        raw[discordant - low] = current
+    current = 1.0
+    for discordant in range(mode - 1, low - 1, -1):
+        current *= (discordant + 1) / (total - discordant) * inv_odds
+        raw[discordant - low] = current
+    scale = max(0.0, 1.0 - omitted) / math.fsum(raw)
+    return [weight * scale for weight in raw], omitted
+
+
+class _BinomPmfCursor:
+    """Step Binomial(d, q) point probabilities by one trial at a time."""
+
+    __slots__ = ("_d", "_inv_one_minus_q", "_inv_q", "_k", "_log_pmf", "_one_minus_q", "_pmf", "_q", "_valid")
+
+    def __init__(self, probability: float) -> None:
+        self._q = probability
+        self._one_minus_q = 1.0 - probability
+        self._inv_q = 1.0 / probability
+        self._inv_one_minus_q = 1.0 / self._one_minus_q
+        self._d = 0
+        self._k = 0
+        self._pmf = 0.0
+        self._log_pmf = -math.inf
+        self._valid = False
+
+    def at(self, trials: int, successes: int) -> float:
+        if successes < 0 or successes > trials:
+            self._valid = False
+            return 0.0
+        if not self._valid:
+            self._reset(trials, successes)
+            return self._pmf
+        ratio = self._step_ratio(trials, successes)
+        self._d = trials
+        self._k = successes
+        if self._pmf > 0.0:
+            self._pmf *= ratio
+            if self._pmf < _PMF_UNDERFLOW:
+                self._pmf = 0.0
+                self._log_pmf = _log_binom_pmf(trials, successes, self._q)
+        else:
+            self._log_pmf += math.log(ratio)
+            if self._log_pmf > _LOG_FLOOR:
+                self._pmf = math.exp(self._log_pmf)
+        return self._pmf
+
+    def _reset(self, trials: int, successes: int) -> None:
+        self._d = trials
+        self._k = successes
+        self._log_pmf = _log_binom_pmf(trials, successes, self._q)
+        self._pmf = math.exp(self._log_pmf) if self._log_pmf > _LOG_FLOOR else 0.0
+        self._valid = True
+
+    def _step_ratio(self, trials: int, successes: int) -> float:
+        if trials > self._d:
+            if successes > self._k:
+                return trials / successes * self._q
+            return trials / (trials - successes) * self._one_minus_q
+        if successes < self._k:
+            return self._k / self._d * self._inv_q
+        return (self._d - successes) / self._d * self._inv_one_minus_q
+
+
+@dataclass(frozen=True)
+class _WindowSpec:
+    low: int
+    high: int
+    net_loss: int
+    loss_probability: float
+    weights: list[float]
+
+
+def _sweep_lower_forward(spec: _WindowSpec, start: int, end: int, start_tail: float) -> float:
+    tail = start_tail
+    acc = spec.weights[start - spec.low] * tail
+    cursor = _BinomPmfCursor(spec.loss_probability)
+    q = spec.loss_probability
+    one_minus_q = 1.0 - q
+    for discordant in range(start, end):
+        pmf = cursor.at(discordant, (discordant + spec.net_loss + 1) // 2)
+        if (discordant + spec.net_loss) % 2 == 0:
+            tail -= q * pmf
+        else:
+            tail += one_minus_q * pmf
+        tail = min(1.0, max(0.0, tail))
+        acc += spec.weights[discordant + 1 - spec.low] * tail
+    return acc
+
+
+def _sweep_lower_backward(spec: _WindowSpec, start: int, end: int, start_tail: float) -> float:
+    tail = start_tail
+    acc = spec.weights[start - spec.low] * tail
+    cursor = _BinomPmfCursor(spec.loss_probability)
+    q = spec.loss_probability
+    one_minus_q = 1.0 - q
+    for discordant in range(start - 1, end - 1, -1):
+        pmf = cursor.at(discordant, (discordant + spec.net_loss + 1) // 2)
+        if (discordant + spec.net_loss) % 2 == 0:
+            tail += q * pmf
+        else:
+            tail -= one_minus_q * pmf
+        tail = min(1.0, max(0.0, tail))
+        acc += spec.weights[discordant - spec.low] * tail
+    return acc
+
+
+def _sweep_upper(spec: _WindowSpec, start_tail: float) -> float:
+    tail = start_tail
+    acc = spec.weights[0] * tail
+    cursor = _BinomPmfCursor(spec.loss_probability)
+    q = spec.loss_probability
+    one_minus_q = 1.0 - q
+    for discordant in range(spec.low, spec.high):
+        pmf = cursor.at(discordant, (discordant + spec.net_loss) // 2)
+        if (discordant + spec.net_loss) % 2 == 0:
+            tail -= one_minus_q * pmf
+        else:
+            tail += q * pmf
+        tail = min(1.0, max(0.0, tail))
+        acc += spec.weights[discordant + 1 - spec.low] * tail
+    return acc
+
+
+def _lower_window_sum(spec: _WindowSpec, mass: float, peak_d: int) -> float:
+    low_tail = _binom_cdf((spec.low + spec.net_loss) // 2, spec.low, spec.loss_probability)
+    high_tail = _binom_cdf((spec.high + spec.net_loss) // 2, spec.high, spec.loss_probability)
+    if low_tail >= 1.0 and high_tail >= 1.0:
+        return mass
+    has_interior_peak = spec.low < peak_d < spec.high
+    if (
+        low_tail <= 0.0
+        and high_tail <= 0.0
+        and (not has_interior_peak or _binom_cdf((peak_d + spec.net_loss) // 2, peak_d, spec.loss_probability) <= 0.0)
+    ):
+        return 0.0
+    if has_interior_peak:
+        return _sweep_lower_forward(spec, spec.low, peak_d, low_tail) + _sweep_lower_backward(
+            spec, spec.high, peak_d + 1, high_tail
+        )
+    if spec.net_loss < 0 and (spec.loss_probability <= _HALF or peak_d >= spec.high):
+        return _sweep_lower_forward(spec, spec.low, spec.high, low_tail)
+    return _sweep_lower_backward(spec, spec.high, spec.low, high_tail)
+
+
+def _upper_window_sum(spec: _WindowSpec, mass: float, trough_d: int) -> float:
+    low_tail = 1.0 - _binom_cdf((spec.low + spec.net_loss + 1) // 2 - 1, spec.low, spec.loss_probability)
+    high_tail = 1.0 - _binom_cdf((spec.high + spec.net_loss + 1) // 2 - 1, spec.high, spec.loss_probability)
+    if low_tail <= 0.0 and high_tail <= 0.0:
+        return 0.0
+    has_interior_trough = spec.low < trough_d < spec.high
+    if (
+        low_tail >= 1.0
+        and high_tail >= 1.0
+        and (
+            not has_interior_trough
+            or 1.0 - _binom_cdf((trough_d + spec.net_loss + 1) // 2 - 1, trough_d, spec.loss_probability) >= 1.0
+        )
+    ):
+        return mass
+    return _sweep_upper(spec, low_tail)
+
+
 def _sum_window(
-    total: int, net_loss: int, psi: float, loss_probability: float, *, full: bool
+    spec: _WindowSpec,
+    omitted: float,
+    sides: Literal["both", "lower", "upper"],
 ) -> tuple[float, float, float]:
-    """Sum discordant-count probabilities. The third value is the omitted mass."""
-    low, high = _window_bounds(total, psi, full)
-    log_pmf = _log_binom_pmf(total, low, psi)
-    log_odds = math.log(psi) - math.log(1.0 - psi)
-    lower = 0.0
-    upper = 0.0
-    mass = 0.0
-    for discordant in range(low, high + 1):
-        if discordant > low:
-            log_pmf += math.log(total - discordant + 1) - math.log(discordant) + log_odds
-        probability = math.exp(log_pmf) if log_pmf > _LOG_FLOOR else 0.0
-        mass += probability
-        lower_piece, upper_piece = _conditional_tails(discordant, net_loss, loss_probability)
-        lower += probability * lower_piece
-        upper += probability * upper_piece
-    return lower, upper, max(0.0, 1.0 - mass)
+    """Sum discordant-count probabilities on `spec`. The third value is the omitted mass."""
+    if spec.loss_probability <= 0.0 or spec.loss_probability >= 1.0:
+        lower = 0.0
+        upper = 0.0
+        for index, discordant in enumerate(range(spec.low, spec.high + 1)):
+            lower_piece, upper_piece = _conditional_tails(discordant, spec.net_loss, spec.loss_probability)
+            lower += spec.weights[index] * lower_piece
+            upper += spec.weights[index] * upper_piece
+        return lower, upper, omitted
+    mass = max(0.0, 1.0 - omitted)
+    turning_d = (
+        int(-spec.net_loss / (2.0 * spec.loss_probability - 1.0))
+        if spec.net_loss < 0 and spec.loss_probability > _HALF
+        else -1
+    )
+    lower = _lower_window_sum(spec, mass, turning_d) if sides != "upper" else 0.0
+    upper = _upper_window_sum(spec, mass, turning_d) if sides != "lower" else 0.0
+    return lower, upper, omitted
 
 
-def _tails_at_boundary(total: int, net_loss: int, psi: float, delta: float) -> tuple[float, float]:
+def _tails_at_boundary(
+    total: int,
+    net_loss: int,
+    psi: float,
+    delta: float,
+    *,
+    sides: Literal["both", "lower", "upper"] = "both",
+) -> tuple[float, float]:
     """P(net loss <= observed) and P(net loss >= observed) on p_lost - p_gained = delta.
 
     `psi` is p_lost + p_gained. The two tails include any probability mass the
@@ -320,13 +509,20 @@ def _tails_at_boundary(total: int, net_loss: int, psi: float, delta: float) -> t
         upper = 1.0 if net_loss <= 0 else 0.0
         return lower, upper
     if psi >= 1.0:
-        return _conditional_tails(total, net_loss, (1.0 + delta) / 2.0)
+        q = (1.0 + delta) / 2.0
+        lower = _binom_cdf((total + net_loss) // 2, total, q) if sides != "upper" else 0.0
+        upper = 1.0 - _binom_cdf((total + net_loss + 1) // 2 - 1, total, q) if sides != "lower" else 0.0
+        return lower, upper
     psi = max(psi, delta)
     loss_probability = min(1.0, max(0.0, (psi + delta) / (2.0 * psi)))
     full = total <= _FULL_SUPPORT_LIMIT
-    lower, upper, omitted = _sum_window(total, net_loss, psi, loss_probability, full=full)
+    low, high = _window_bounds(total, psi, full)
+    weights, omitted = _discordant_weights(total, low, high, psi)
     if omitted > _OMITTED_MASS_LIMIT and not full:
-        lower, upper, omitted = _sum_window(total, net_loss, psi, loss_probability, full=True)
+        low, high = 0, total
+        weights, omitted = _discordant_weights(total, low, high, psi)
+    spec = _WindowSpec(low=low, high=high, net_loss=net_loss, loss_probability=loss_probability, weights=weights)
+    lower, upper, omitted = _sum_window(spec, omitted, sides)
     return min(1.0, lower + omitted), min(1.0, upper + omitted)
 
 
@@ -375,33 +571,40 @@ def _golden_max(func: Callable[[float], float], left: float, right: float) -> fl
 
 def _maximize_tails(total: int, net_loss: int, delta: float, low: float, high: float) -> tuple[float, float]:
     """Return the largest lower and upper tails on psi in [low, high]."""
-    cache: dict[float, tuple[float, float]] = {}
+    lower_cache: dict[float, float] = {}
+    upper_cache: dict[float, float] = {}
 
-    def at(psi: float) -> tuple[float, float]:
+    def at_both(psi: float) -> tuple[float, float]:
+        lower_tail, upper_tail = _tails_at_boundary(total, net_loss, psi, delta, sides="both")
+        lower_cache[psi] = lower_tail
+        upper_cache[psi] = upper_tail
+        return lower_tail, upper_tail
+
+    def at_side(side: int, psi: float) -> float:
+        cache = lower_cache if side == 0 else upper_cache
         found = cache.get(psi)
         if found is None:
-            found = _tails_at_boundary(total, net_loss, psi, delta)
+            tails = _tails_at_boundary(total, net_loss, psi, delta, sides="lower" if side == 0 else "upper")
+            found = tails[side]
             cache[psi] = found
         return found
 
     if high <= low:
-        return at(low)
+        return at_both(low)
     step = _GRID_POINTS - 1
     grid = [low + (high - low) * index / step for index in range(_GRID_POINTS)]
-    values = [at(psi) for psi in grid]
+    values = [at_both(psi) for psi in grid]
     best = [max(value[0] for value in values), max(value[1] for value in values)]
 
     def refine(side: int) -> None:
-        def value_at(psi: float) -> float:
-            lower_tail, upper_tail = at(psi)
-            return lower_tail if side == 0 else upper_tail
-
+        if best[side] >= 1.0:
+            return
         for start, end in _local_peak_spans([value[side] for value in values]):
             left_index = start - 1 if start > 0 else start
             right_index = end + 1 if end + 1 < len(grid) else end
             if grid[right_index] <= grid[left_index]:
                 continue
-            refined = _golden_max(value_at, grid[left_index], grid[right_index])
+            refined = _golden_max(lambda psi: at_side(side, psi), grid[left_index], grid[right_index])
             best[side] = max(best[side], refined)
 
     refine(0)
@@ -451,20 +654,23 @@ def paired_noninferiority(
     tail of the net loss (lost minus gained) on the boundary, with the
     discordant-pair rate restricted to a Clopper-Pearson interval and the
     interval's error added (Berger and Boos, 1994). Rejecting the first test
-    gives "non-inferior". Rejecting the second gives "inferior". Rejecting
-    neither gives "inconclusive".
+    gives "non-inferior", rejecting the second gives "inferior", and when
+    neither is rejected the result is "inconclusive".
 
     The result is additional. It is not a regulatory non-inferiority claim:
     the margin and the level are whatever the caller passes.
     """
     delta = _validated_margin(lost, gained, total, margin_points, level)
     gamma = min(_NUISANCE_GAMMA_CAP, level / 2.0)
-    lower_ci, upper_ci = _clopper_pearson(lost + gained, total, gamma)
-    low = max(delta, lower_ci)
-    high = min(1.0, upper_ci)
-    if high < low:
-        if low - high > _PSI_TOLERANCE:
-            return _pack(gamma, 1.0, margin_points, level)
-        high = low
-    lower_tail, upper_tail = _maximize_tails(total, lost - gained, delta, low, high)
+    try:
+        lower_ci, upper_ci = _clopper_pearson(lost + gained, total, gamma)
+        low = max(delta, lower_ci)
+        high = min(1.0, upper_ci)
+        if high < low:
+            if low - high > _PSI_TOLERANCE:
+                return _pack(gamma, 1.0, margin_points, level)
+            high = low
+        lower_tail, upper_tail = _maximize_tails(total, lost - gained, delta, low, high)
+    except _BetaConvergenceError:
+        return _pack(1.0, 1.0, margin_points, level)
     return _pack(min(1.0, lower_tail + gamma), min(1.0, upper_tail + gamma), margin_points, level)

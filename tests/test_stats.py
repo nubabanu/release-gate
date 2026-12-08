@@ -5,6 +5,7 @@ import math
 
 import pytest
 
+from release_gate import stats
 from release_gate.stats import (
     most_even_split_below,
     paired_loss_interval,
@@ -177,6 +178,50 @@ class TestPairedNonInferiority:
     )
     def test_published_counts_from_the_committed_benchmark(self, lost: int, gained: int, decision: str) -> None:
         assert paired_noninferiority(lost, gained, 1034, 1.0).decision == decision
+
+    def test_large_counts_converge_without_crashing(self) -> None:
+        balanced = paired_noninferiority(50000, 50000, 200000, 1.0)
+        assert balanced.decision == "non-inferior"
+        assert balanced.non_inferior_p < 0.05
+        assert balanced.inferior_p == pytest.approx(1.0)
+
+        skewed = paired_noninferiority(75000, 0, 150000, 1.0)
+        assert skewed.decision == "inferior"
+        assert skewed.inferior_p < 0.05
+        assert skewed.non_inferior_p == pytest.approx(1.0)
+
+        all_gains = paired_noninferiority(0, 75000, 150000, 1.0)
+        assert all_gains.decision == "non-inferior"
+        assert all_gains.non_inferior_p < 0.05
+        assert all_gains.inferior_p == pytest.approx(1.0)
+
+    def test_zero_margin_with_no_disagreements_is_inconclusive(self) -> None:
+        result = paired_noninferiority(0, 0, 10, 0.0)
+        assert result.decision == "inconclusive"
+        assert result.non_inferior_p == pytest.approx(1.0)
+        assert result.inferior_p == pytest.approx(1.0)
+
+    def test_medium_counts_match_exact_tails(self) -> None:
+        inconclusive = paired_noninferiority(500, 500, 2000, 1.0)
+        assert inconclusive.decision == "inconclusive"
+        assert inconclusive.non_inferior_p == pytest.approx(0.2768854077416835, abs=1e-9)
+        assert inconclusive.inferior_p == pytest.approx(0.7507675058642614, abs=1e-9)
+
+        non_inferior = paired_noninferiority(5000, 5000, 20000, 1.0)
+        assert non_inferior.decision == "non-inferior"
+        assert non_inferior.non_inferior_p == pytest.approx(0.025287802973223462, abs=1e-9)
+        assert non_inferior.inferior_p == pytest.approx(0.9797688181120707, abs=1e-9)
+
+    def test_non_convergence_falls_back_conservatively(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(stats, "_BETA_MAX_ITERATIONS", 1)
+        paired_noninferiority.cache_clear()
+        try:
+            result = paired_noninferiority(50, 50, 200, 1.0)
+            assert result.decision == "inconclusive"
+            assert result.non_inferior_p == 1.0
+            assert result.inferior_p == 1.0
+        finally:
+            paired_noninferiority.cache_clear()
 
     @pytest.mark.parametrize(
         ("lost", "gained", "total", "margin", "level"),

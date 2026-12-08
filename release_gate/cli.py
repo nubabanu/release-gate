@@ -5,6 +5,7 @@
 
 import argparse
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -28,6 +29,7 @@ from release_gate.gate import (
 )
 
 EXIT_CODES: dict[Decision, int] = {"ship": 0, "hold": 1, "cannot tell": 2}
+_MAX_ACCURACY_LOSS_POINTS = 100.0
 
 
 @dataclass(frozen=True)
@@ -157,11 +159,14 @@ def load_result_file(path: Path, name: str | None = None) -> tuple[Variant, bool
 
 
 def _validate_policy(policy: Policy) -> None:
-    if policy.max_accuracy_loss_points < 0:
-        raise DataError("max-accuracy-loss-points must be 0 or greater")
-    if policy.min_speedup <= 0:
+    if (
+        not math.isfinite(policy.max_accuracy_loss_points)
+        or not 0 <= policy.max_accuracy_loss_points <= _MAX_ACCURACY_LOSS_POINTS
+    ):
+        raise DataError("max-accuracy-loss-points must be between 0 and 100")
+    if not math.isfinite(policy.min_speedup) or policy.min_speedup <= 0:
         raise DataError("min-speedup must be greater than 0")
-    if policy.max_peak_memory_gb <= 0:
+    if not math.isfinite(policy.max_peak_memory_gb) or policy.max_peak_memory_gb <= 0:
         raise DataError("max-peak-memory-gb must be greater than 0")
     if not (0 < policy.significance_level < 1):
         raise DataError("significance-level must be strictly between 0 and 1")
