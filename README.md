@@ -264,6 +264,10 @@ How to work on it: [CONTRIBUTING.md](CONTRIBUTING.md). Why each tool, setting an
 
 The core decision invariants of this gating model (never returning `ship` on tiny samples or zero discordant pairs, monotonicity under additional regressions, and exact McNemar binomial symmetry) are machine-checked constructively in [`Finitum/Epistemology.lean`](https://github.com/Scientia-finita/proofs/blob/main/Finitum/Epistemology.lean) (0 `sorry`, 0 `Classical.choice`).
 
+## Current focus
+
+My recent work focuses on numerical reliability for scientific machine learning ([`sciml-precision-audit`](https://github.com/zuhalsicim/sciml-precision-audit)) and formal SQL verification in Lean 4 ([`sql-rewrite-scorecard`](https://github.com/zuhalsicim/sql-rewrite-scorecard)). Full write-ups are at [zuhalsicimkaradavut.com](https://zuhalsicimkaradavut.com).
+
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). The result files in `data/` come from [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression), also MIT.
