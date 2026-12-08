@@ -14,7 +14,7 @@ target-version = "py312"
 extend-exclude = ["frontend"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RET", "ARG", "ERA", "PL", "RUF", "C90", "PTH", "DTZ", "T20"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RET", "ARG", "BLE", "ERA", "PL", "RUF", "C90", "PTH", "DTZ", "T20"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
@@ -37,7 +37,25 @@ ignore_missing_imports = true
 
 [tool.vulture]
 paths = ["release_gate", "scripts", "tests"]
-min_confidence = 80
+min_confidence = 60
+ignore_names = [
+    "model_config",  # Pydantic reads this to configure the model
+    "validation_error",  # FastAPI exception handler
+    "storage_error",  # FastAPI exception handler
+    "healthz",  # FastAPI route
+    "readyz",  # FastAPI route
+    "prometheus_metrics",  # FastAPI route
+    "candidates",  # FastAPI route
+    "boom",  # FastAPI route the unexpected-error test registers
+    "accuracy_low",  # candidate JSON field the API tests assert
+    "accuracy_high",  # candidate JSON field the API tests assert
+    "net_change_points",  # comparison JSON field the API tests assert
+    "id",  # release-history record id on GET /api/releases
+    "action",  # release-history action the API tests assert
+    "promoted_by",  # release-history field the API tests assert
+    "history",  # release-history list the API tests assert
+    "current_release",  # health JSON field the API tests assert
+]
 
 [tool.importlinter]
 root_package = "release_gate"
