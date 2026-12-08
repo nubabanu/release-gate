@@ -376,54 +376,64 @@ class _WindowSpec:
     weights: list[float]
 
 
-def _sweep_lower_forward(spec: _WindowSpec, start: int, end: int, start_tail: float) -> float:
+def _sweep_tail(
+    spec: _WindowSpec,
+    start_tail: float,
+    kind: Literal["lower-forward", "lower-backward", "upper"],
+    start: int = 0,
+    end: int = 0,
+) -> float:
+    """Walk one window edge, updating the conditional tail and its weighted sum.
+
+    The lower edge steps to the next success count. The upper edge uses the
+    current count and the complementary probability when the step is even.
+    Each branch multiplies in the same order as the three loops this replaced.
+    """
+    if kind == "upper":
+        discordants: range = range(spec.low, spec.high)
+        initial_weight_index = 0
+        success_bias = 0
+        weight_shift = 1
+        complement_on_even = True
+        even_subtracts_loss_probability = True
+    elif kind == "lower-forward":
+        discordants = range(start, end)
+        initial_weight_index = start - spec.low
+        success_bias = 1
+        weight_shift = 1
+        complement_on_even = False
+        even_subtracts_loss_probability = True
+    else:
+        discordants = range(start - 1, end - 1, -1)
+        initial_weight_index = start - spec.low
+        success_bias = 1
+        weight_shift = 0
+        complement_on_even = False
+        even_subtracts_loss_probability = False
     tail = start_tail
-    acc = spec.weights[start - spec.low] * tail
+    acc = spec.weights[initial_weight_index] * tail
     cursor = _BinomPmfCursor(spec.loss_probability)
-    q = spec.loss_probability
-    one_minus_q = 1.0 - q
-    for discordant in range(start, end):
-        pmf = cursor.at(discordant, (discordant + spec.net_loss + 1) // 2)
-        if (discordant + spec.net_loss) % 2 == 0:
-            tail -= q * pmf
+    loss_probability = spec.loss_probability
+    keep_probability = 1.0 - loss_probability
+    net_loss = spec.net_loss
+    for discordant in discordants:
+        pmf = cursor.at(discordant, (discordant + net_loss + success_bias) // 2)
+        even = (discordant + net_loss) % 2 == 0
+        if complement_on_even:
+            probability = keep_probability if even else loss_probability
+            subtract = even
+        elif even_subtracts_loss_probability:
+            probability = loss_probability if even else keep_probability
+            subtract = even
         else:
-            tail += one_minus_q * pmf
-        tail = min(1.0, max(0.0, tail))
-        acc += spec.weights[discordant + 1 - spec.low] * tail
-    return acc
-
-
-def _sweep_lower_backward(spec: _WindowSpec, start: int, end: int, start_tail: float) -> float:
-    tail = start_tail
-    acc = spec.weights[start - spec.low] * tail
-    cursor = _BinomPmfCursor(spec.loss_probability)
-    q = spec.loss_probability
-    one_minus_q = 1.0 - q
-    for discordant in range(start - 1, end - 1, -1):
-        pmf = cursor.at(discordant, (discordant + spec.net_loss + 1) // 2)
-        if (discordant + spec.net_loss) % 2 == 0:
-            tail += q * pmf
+            probability = loss_probability if even else keep_probability
+            subtract = not even
+        if subtract:
+            tail -= probability * pmf
         else:
-            tail -= one_minus_q * pmf
+            tail += probability * pmf
         tail = min(1.0, max(0.0, tail))
-        acc += spec.weights[discordant - spec.low] * tail
-    return acc
-
-
-def _sweep_upper(spec: _WindowSpec, start_tail: float) -> float:
-    tail = start_tail
-    acc = spec.weights[0] * tail
-    cursor = _BinomPmfCursor(spec.loss_probability)
-    q = spec.loss_probability
-    one_minus_q = 1.0 - q
-    for discordant in range(spec.low, spec.high):
-        pmf = cursor.at(discordant, (discordant + spec.net_loss) // 2)
-        if (discordant + spec.net_loss) % 2 == 0:
-            tail -= one_minus_q * pmf
-        else:
-            tail += q * pmf
-        tail = min(1.0, max(0.0, tail))
-        acc += spec.weights[discordant + 1 - spec.low] * tail
+        acc += spec.weights[discordant + weight_shift - spec.low] * tail
     return acc
 
 
@@ -440,12 +450,12 @@ def _lower_window_sum(spec: _WindowSpec, mass: float, peak_d: int) -> float:
     ):
         return 0.0
     if has_interior_peak:
-        return _sweep_lower_forward(spec, spec.low, peak_d, low_tail) + _sweep_lower_backward(
-            spec, spec.high, peak_d + 1, high_tail
+        return _sweep_tail(spec, low_tail, "lower-forward", spec.low, peak_d) + _sweep_tail(
+            spec, high_tail, "lower-backward", spec.high, peak_d + 1
         )
     if spec.net_loss < 0 and (spec.loss_probability <= _HALF or peak_d >= spec.high):
-        return _sweep_lower_forward(spec, spec.low, spec.high, low_tail)
-    return _sweep_lower_backward(spec, spec.high, spec.low, high_tail)
+        return _sweep_tail(spec, low_tail, "lower-forward", spec.low, spec.high)
+    return _sweep_tail(spec, high_tail, "lower-backward", spec.high, spec.low)
 
 
 def _upper_window_sum(spec: _WindowSpec, mass: float, trough_d: int) -> float:
@@ -463,7 +473,7 @@ def _upper_window_sum(spec: _WindowSpec, mass: float, trough_d: int) -> float:
         )
     ):
         return mass
-    return _sweep_upper(spec, low_tail)
+    return _sweep_tail(spec, low_tail, "upper")
 
 
 def _sum_window(
@@ -616,7 +626,7 @@ def _validated_margin(lost: int, gained: int, total: int, margin_points: float, 
     if total <= 0 or lost < 0 or gained < 0 or lost + gained > total:
         raise ValueError(f"invalid paired counts: lost={lost}, gained={gained}, total={total}")
     if not 0.0 <= margin_points <= _MAX_MARGIN_POINTS:
-        raise ValueError(f"the margin must be between 0 and 100 points, not {margin_points}")
+        raise ValueError(f"the margin must be between 0 and {_MAX_MARGIN_POINTS:g} points, not {margin_points}")
     if not 0.0 < level < 1.0:
         raise ValueError(f"the significance level must be between 0 and 1, not {level}")
     return margin_points / _MAX_MARGIN_POINTS
