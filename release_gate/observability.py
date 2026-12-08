@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Zuhal Karadavut
 
 """JSON log lines with a request id, request metrics, and the answer to an unexpected error.

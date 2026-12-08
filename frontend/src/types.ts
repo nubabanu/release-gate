@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Zuhal Karadavut
 
 // The shape of every answer of the API. They mirror the Pydantic models in release_gate/api.py.

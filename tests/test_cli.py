@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Zuhal Karadavut
 
 """Command-line gate (`python -m release_gate.cli`) on the real benchmark and standalone JSON/JSONL files."""
