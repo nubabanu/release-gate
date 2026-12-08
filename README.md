@@ -270,4 +270,4 @@ My recent work focuses on numerical reliability for scientific machine learning 
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE). The result files in `data/` come from [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression), also MIT.
+Apache-2.0, see [`LICENSE`](LICENSE). The result files in `data/` come from [sql-under-compression](https://github.com/zuhalsicim/sql-under-compression), also Apache-2.0.
