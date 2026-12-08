@@ -212,14 +212,12 @@ class TestPairedNonInferiority:
         assert non_inferior.non_inferior_p == pytest.approx(0.025287802973223462, abs=1e-9)
         assert non_inferior.inferior_p == pytest.approx(0.9797688181120707, abs=1e-9)
 
-    def test_non_convergence_falls_back_conservatively(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_non_convergence_is_raised(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(stats, "_BETA_MAX_ITERATIONS", 1)
         paired_noninferiority.cache_clear()
         try:
-            result = paired_noninferiority(50, 50, 200, 1.0)
-            assert result.decision == "inconclusive"
-            assert result.non_inferior_p == 1.0
-            assert result.inferior_p == 1.0
+            with pytest.raises(stats._BetaConvergenceError, match="did not converge"):
+                paired_noninferiority(50, 50, 200, 1.0)
         finally:
             paired_noninferiority.cache_clear()
 
