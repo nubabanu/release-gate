@@ -19,9 +19,11 @@ from release_gate.gate import (
     Decision,
     GateResult,
     Policy,
+    assess_non_inferiority,
     check_accuracy,
     check_memory,
     check_speed,
+    describe_non_inferiority,
     format_p,
 )
 
@@ -187,6 +189,8 @@ def render_markdown(result: GateResult, comparison: Comparison, level: float = 0
         "| Check | Decision | Reason |",
         "|---|---|---|",
         *(f"| {check.name} | **{check.decision}** | {check.reason} |" for check in result.checks),
+        "",
+        describe_non_inferiority(result.non_inferiority),
     ]
     return "\n".join(lines)
 
@@ -204,6 +208,9 @@ def render_json(result: GateResult, comparison: Comparison) -> str:
         "loss_ci_high_points": round(comparison.loss_ci_high_points, 4),
         "p_value": comparison.p_value,
         "detectable_net_loss": comparison.detectable_net_loss,
+        "non_inferiority": result.non_inferiority.decision,
+        "non_inferior_p": result.non_inferiority.non_inferior_p,
+        "inferior_p": result.non_inferiority.inferior_p,
         "checks": [{"name": check.name, "decision": check.decision, "reason": check.reason} for check in result.checks],
     }
     return json.dumps(payload, indent=2)
@@ -224,6 +231,7 @@ def _write_github_integrations(result: GateResult, comparison: Comparison, markd
             handle.write(f"p_value={comparison.p_value:.6g}\n")
             handle.write(f"loss_ci_low_points={comparison.loss_ci_low_points:.4f}\n")
             handle.write(f"loss_ci_high_points={comparison.loss_ci_high_points:.4f}\n")
+            handle.write(f"non_inferiority={result.non_inferiority.decision}\n")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -301,7 +309,13 @@ def run(argv: Sequence[str] | None = None) -> int:
         return 1
 
     decision = max((check.decision for check in checks), key=lambda d: SEVERITY[d])
-    result = GateResult(baseline=baseline.name, candidate=candidate.name, decision=decision, checks=checks)
+    result = GateResult(
+        baseline=baseline.name,
+        candidate=candidate.name,
+        decision=decision,
+        checks=checks,
+        non_inferiority=assess_non_inferiority(comparison, policy),
+    )
     markdown = render_markdown(result, comparison, level=policy.significance_level)
     output = render_json(result, comparison) if args.output_format == "json" else markdown
     sys.stdout.write(f"{output}\n")

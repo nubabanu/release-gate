@@ -20,6 +20,9 @@ Accuracy:
 
 Speed and memory are single measurements without an interval, so their
 checks give only "ship" or "hold".
+
+A separate non-inferiority decision is reported beside those three. It does
+not change them. It is not a regulatory non-inferiority claim.
 """
 
 from dataclasses import dataclass
@@ -27,6 +30,7 @@ from typing import Literal
 
 from release_gate.compare import Comparison
 from release_gate.data import Variant
+from release_gate.stats import NonInferiority, paired_noninferiority
 
 Decision = Literal["ship", "hold", "cannot tell"]
 SEVERITY: dict[Decision, int] = {"ship": 0, "cannot tell": 1, "hold": 2}
@@ -53,6 +57,7 @@ class GateResult:
     candidate: str
     decision: Decision
     checks: list[Check]
+    non_inferiority: NonInferiority
 
     @property
     def reasons(self) -> list[str]:
@@ -65,6 +70,28 @@ THREE_DECIMAL_P = 0.001
 def format_p(p: float) -> str:
     """Write a p-value with three decimals, or two significant digits when it is small."""
     return f"p = {p:.3f}" if p >= THREE_DECIMAL_P else f"p = {p:.2g}"
+
+
+def assess_non_inferiority(comparison: Comparison, policy: Policy) -> NonInferiority:
+    """The additional decision for this comparison. It does not change ship, hold or cannot tell."""
+    return paired_noninferiority(
+        comparison.lost,
+        comparison.gained,
+        comparison.total,
+        policy.max_accuracy_loss_points,
+        policy.significance_level,
+    )
+
+
+def describe_non_inferiority(result: NonInferiority) -> str:
+    """One sentence for the additional decision. It does not change ship, hold or cannot tell."""
+    allowance = f"{result.margin_points:g} point{'' if result.margin_points == 1 else 's'}"
+    return (
+        f"Additional decision: {result.decision}. Two exact one-sided tests on the paired "
+        f"disagreements, at level {result.level:g}, give {format_p(result.non_inferior_p)} for a loss "
+        f"of at least {allowance} and {format_p(result.inferior_p)} for a loss of at most {allowance}. "
+        "Not a regulatory non-inferiority claim."
+    )
 
 
 def _questions(count: int) -> str:
@@ -172,4 +199,10 @@ def decide(baseline: Variant, candidate: Variant, comparison: Comparison, policy
         check_memory(candidate, policy),
     ]
     decision = max((check.decision for check in checks), key=lambda d: SEVERITY[d])
-    return GateResult(baseline=baseline.name, candidate=candidate.name, decision=decision, checks=checks)
+    return GateResult(
+        baseline=baseline.name,
+        candidate=candidate.name,
+        decision=decision,
+        checks=checks,
+        non_inferiority=assess_non_inferiority(comparison, policy),
+    )

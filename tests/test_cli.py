@@ -21,16 +21,23 @@ def _write_json(path: Path, payload: object) -> Path:
 
 def test_data_dir_modes_match_published_decisions(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.run(["--data-dir", str(DATA), "--candidate", "q8_0"]) == 0
-    assert "## Release gate: **ship** (`q8_0` vs `f16`)" in capsys.readouterr().out
+    q8 = capsys.readouterr().out
+    assert "## Release gate: **ship** (`q8_0` vs `f16`)" in q8
+    assert "Additional decision: non-inferior." in q8
+    assert "Not a regulatory non-inferiority claim." in q8
 
     assert cli.run(["--data-dir", str(DATA), "--candidate", "q5_k_m"]) == 2
-    assert "## Release gate: **cannot tell** (`q5_k_m` vs `f16`)" in capsys.readouterr().out
+    q5 = capsys.readouterr().out
+    assert "## Release gate: **cannot tell** (`q5_k_m` vs `f16`)" in q5
+    assert "Additional decision: non-inferior." in q5
 
     assert cli.run(["--data-dir", str(DATA), "--candidate", "q5_k_m", "--allow-cannot-tell"]) == 0
     capsys.readouterr()
 
     assert cli.run(["--data-dir", str(DATA), "--candidate", "q4_k_m"]) == 1
-    assert "## Release gate: **hold** (`q4_k_m` vs `f16`)" in capsys.readouterr().out
+    q4 = capsys.readouterr().out
+    assert "## Release gate: **hold** (`q4_k_m` vs `f16`)" in q4
+    assert "Additional decision: inferior." in q4
 
 
 def test_standalone_json_files_with_optional_speed_and_memory_and_json_output(
@@ -73,6 +80,7 @@ def test_standalone_json_files_with_optional_speed_and_memory_and_json_output(
     assert code == 0
     report = json.loads(capsys.readouterr().out)
     assert (report["baseline"], report["candidate"], report["decision"]) == ("v1", "v2", "ship")
+    assert report["non_inferiority"] == "inconclusive"
     assert "loss_ci_high_points" in report
     assert [c["name"] for c in report["checks"]] == ["accuracy", "speed", "memory"]
 
@@ -100,8 +108,10 @@ def test_jsonl_input_and_github_actions_summary_and_outputs(
     assert "## Release gate: **hold**" in summary.read_text(encoding="utf-8")
     out_lines = dict(line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines())
     assert out_lines["decision"] == "hold"
+    assert out_lines["non_inferiority"] == "inferior"
     assert (out_lines["lost"], out_lines["gained"]) == ("10", "0")
     assert "loss_ci_high_points" in out_lines
+    assert "Not a regulatory non-inferiority claim." in summary.read_text(encoding="utf-8")
 
 
 def test_zero_differing_questions_renders_none_for_detectable_loss(

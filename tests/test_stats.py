@@ -8,6 +8,7 @@ import pytest
 from release_gate.stats import (
     most_even_split_below,
     paired_loss_interval,
+    paired_noninferiority,
     sign_test,
     smallest_detectable_net_loss,
     wilson_interval,
@@ -139,3 +140,56 @@ class TestPairedLossInterval:
     def test_invalid_level_is_refused(self, level: float) -> None:
         with pytest.raises(ValueError):
             paired_loss_interval(1, 1, 10, level)
+
+
+class TestPairedNonInferiority:
+    def test_eight_losses_at_a_zero_margin_match_the_binomial_tail(self) -> None:
+        # Every pair differs, and every one is a loss. On the boundary of no loss
+        # the discordant rate that makes the upper tail largest is 1, so the tail is (1/2)^8.
+        result = paired_noninferiority(8, 0, 8, 0.0)
+        assert result.decision == "inferior"
+        assert result.inferior_p == pytest.approx(1 / 256 + 0.001, abs=1e-6)
+        assert result.non_inferior_p == pytest.approx(1.0)
+
+    def test_eight_gains_at_a_zero_margin_are_non_inferior(self) -> None:
+        result = paired_noninferiority(0, 8, 8, 0.0)
+        assert result.decision == "non-inferior"
+        assert result.non_inferior_p == pytest.approx(1 / 256 + 0.001, abs=1e-6)
+        assert result.inferior_p == pytest.approx(1.0)
+
+    def test_five_ties_cannot_rule_out_one_point(self) -> None:
+        assert paired_noninferiority(0, 0, 5, 1.0).decision == "inconclusive"
+
+    def test_no_disagreements_under_a_wide_margin_stop_at_the_gamma_floor(self) -> None:
+        result = paired_noninferiority(0, 0, 30, 50.0)
+        assert result.decision == "non-inferior"
+        assert result.non_inferior_p == pytest.approx(0.001)
+        assert result.inferior_p == pytest.approx(1.0)
+
+    def test_a_stricter_level_lowers_the_gamma_floor(self) -> None:
+        result = paired_noninferiority(0, 0, 30, 50.0, 0.001)
+        assert result.decision == "non-inferior"
+        assert result.non_inferior_p == pytest.approx(0.0005)
+
+    @pytest.mark.parametrize(
+        ("lost", "gained", "decision"),
+        [(6, 5, "non-inferior"), (14, 20, "non-inferior"), (59, 26, "inferior")],
+    )
+    def test_published_counts_from_the_committed_benchmark(self, lost: int, gained: int, decision: str) -> None:
+        assert paired_noninferiority(lost, gained, 1034, 1.0).decision == decision
+
+    @pytest.mark.parametrize(
+        ("lost", "gained", "total", "margin", "level"),
+        [
+            (-1, 0, 10, 1.0, 0.05),
+            (6, 5, 10, 1.0, 0.05),
+            (0, 0, 0, 1.0, 0.05),
+            (0, 0, 10, -1.0, 0.05),
+            (0, 0, 10, 101.0, 0.05),
+            (0, 0, 10, 1.0, 0.0),
+            (0, 0, 10, 1.0, 1.0),
+        ],
+    )
+    def test_invalid_inputs_are_refused(self, lost: int, gained: int, total: int, margin: float, level: float) -> None:
+        with pytest.raises(ValueError):
+            paired_noninferiority(lost, gained, total, margin, level)

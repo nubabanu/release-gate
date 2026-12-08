@@ -63,6 +63,9 @@ outputs:
   loss-ci-high-points:
     description: "Upper bound of paired Tango score interval for accuracy loss (points)."
     value: ${{ steps.gate.outputs.loss_ci_high_points }}
+  non-inferiority:
+    description: "Additional exact decision: non-inferior, inferior, or inconclusive. It does not change the exit code and is not a regulatory non-inferiority claim."
+    value: ${{ steps.gate.outputs.non_inferiority }}
 
 runs:
   using: "composite"

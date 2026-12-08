@@ -63,6 +63,8 @@ export interface GateResult {
   baseline: string;
   candidate: string;
   decision: Decision;
+  /** Additional exact decision. It does not replace `decision`. */
+  non_inferiority?: "non-inferior" | "inferior" | "inconclusive";
   reasons: string[];
   checks: Check[];
 }

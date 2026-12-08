@@ -3,11 +3,17 @@
 
 """Statistics for comparing two model versions on the same questions.
 
-All functions are exact and use only the standard library.
+All functions are exact and use only the standard library. The non-inferiority
+decision is reported beside a comparison with an allowance. It does not replace
+that comparison, and it is not a regulatory non-inferiority claim.
 """
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import lru_cache
 from statistics import NormalDist
+from typing import Literal
 
 
 def wilson_interval(successes: int, trials: int, z: float = 1.96) -> tuple[float, float]:
@@ -126,3 +132,339 @@ def paired_loss_interval(lost: int, gained: int, total: int, level: float = 0.05
         return 0.5 * (lo + hi)
 
     return 100.0 * solve(z), 100.0 * solve(-z)
+
+
+# Binomial tails for the exact non-inferiority decision. Probabilities use the
+# regularized incomplete beta function. The nuisance maximum is a grid plus
+# golden-section refinement, so a reported p-value is the largest value found.
+_BETA_FPMIN = 1e-300
+_BETA_EPS = 3e-14
+_BETA_MAX_ITERATIONS = 200
+_LOG_FLOOR = -700.0
+_GRID_POINTS = 65
+_GOLDEN_ITERATIONS = 30
+_WINDOW_SDS = 12.0
+_WINDOW_PAD = 8.0
+_FULL_SUPPORT_LIMIT = 64
+_NUISANCE_GAMMA_CAP = 0.001
+_ROOT_ITERATIONS = 80
+_OMITTED_MASS_LIMIT = 1e-9
+_PSI_TOLERANCE = 1e-10
+_MAX_MARGIN_POINTS = 100.0
+
+NonInferiorityDecision = Literal["non-inferior", "inferior", "inconclusive"]
+
+
+@dataclass(frozen=True)
+class NonInferiority:
+    """Additional decision. It does not replace ship, hold or cannot tell."""
+
+    decision: NonInferiorityDecision
+    non_inferior_p: float
+    inferior_p: float
+    margin_points: float
+    level: float
+
+
+def _lentz_update(c: float, d: float, h: float, numerator: float) -> tuple[float, float, float, float]:
+    """One Lentz step. The last value is the factor just applied to `h`."""
+    d = 1.0 + numerator * d
+    if abs(d) < _BETA_FPMIN:
+        d = _BETA_FPMIN
+    c = 1.0 + numerator / c
+    if abs(c) < _BETA_FPMIN:
+        c = _BETA_FPMIN
+    d = 1.0 / d
+    factor = d * c
+    return c, d, h * factor, factor
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the incomplete beta function."""
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < _BETA_FPMIN:
+        d = _BETA_FPMIN
+    d = 1.0 / d
+    h = d
+    for m in range(1, _BETA_MAX_ITERATIONS + 1):
+        doubled = 2 * m
+        c, d, h, _factor = _lentz_update(c, d, h, m * (b - m) * x / ((qam + doubled) * (a + doubled)))
+        second = -(a + m) * (qab + m) * x / ((a + doubled) * (qap + doubled))
+        c, d, h, factor = _lentz_update(c, d, h, second)
+        if abs(factor - 1.0) < _BETA_EPS:
+            return h
+    raise ValueError("the incomplete beta continued fraction did not converge")
+
+
+def _regularized_incomplete_beta(a: float, b: float, x: float) -> float:
+    """Return I_x(a, b), the regularized incomplete beta function."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    log_prefix = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1.0 - x)
+    prefix = 0.0 if log_prefix < _LOG_FLOOR else math.exp(log_prefix)
+    if x < (a + 1.0) / (a + b + 2.0):
+        return prefix * _betacf(a, b, x) / a
+    return 1.0 - prefix * _betacf(b, a, 1.0 - x) / b
+
+
+def _binom_cdf(successes_at_most: int, trials: int, probability: float) -> float:
+    """Return P(X <= successes_at_most) for X ~ Binomial(trials, probability)."""
+    if successes_at_most < 0:
+        return 0.0
+    if successes_at_most >= trials:
+        return 1.0
+    if probability <= 0.0:
+        return 1.0
+    if probability >= 1.0:
+        return 0.0
+    # P(X <= k) = I_{1-p}(n - k, k + 1).
+    probability_at_most = _regularized_incomplete_beta(
+        trials - successes_at_most, successes_at_most + 1, 1.0 - probability
+    )
+    return min(1.0, max(0.0, probability_at_most))
+
+
+def _binom_p_for_cdf(successes_at_most: int, trials: int, target: float) -> float:
+    """Return p such that the binomial CDF at `successes_at_most` equals `target`."""
+    low = 0.0
+    high = 1.0
+    for _ in range(_ROOT_ITERATIONS):
+        mid = 0.5 * (low + high)
+        if _binom_cdf(successes_at_most, trials, mid) > target:
+            low = mid
+        else:
+            high = mid
+    return 0.5 * (low + high)
+
+
+def _clopper_pearson(successes: int, trials: int, gamma: float) -> tuple[float, float]:
+    """Return the Clopper-Pearson interval for a binomial proportion, confidence 1 - gamma."""
+    tail = gamma / 2.0
+    if successes == 0:
+        lower = 0.0
+    elif successes == trials:
+        lower = tail ** (1.0 / trials)
+    else:
+        lower = _binom_p_for_cdf(successes - 1, trials, 1.0 - tail)
+    if successes == trials:
+        upper = 1.0
+    elif successes == 0:
+        upper = 1.0 - tail ** (1.0 / trials)
+    else:
+        upper = _binom_p_for_cdf(successes, trials, tail)
+    return lower, upper
+
+
+def _conditional_tails(discordant: int, net_loss: int, loss_probability: float) -> tuple[float, float]:
+    """P(net loss <= observed) and P(net loss >= observed), given the discordant count.
+
+    A discordant pair is a loss with probability `loss_probability`. Net loss is
+    lost minus gained, which is `2 * lost - discordant`.
+    """
+    lower = _binom_cdf((discordant + net_loss) // 2, discordant, loss_probability)
+    upper = 1.0 - _binom_cdf((discordant + net_loss + 1) // 2 - 1, discordant, loss_probability)
+    return lower, upper
+
+
+def _log_binom_pmf(trials: int, successes: int, probability: float) -> float:
+    log_success = 0.0 if successes == 0 else successes * math.log(probability)
+    failures = trials - successes
+    log_failure = 0.0 if failures == 0 else failures * math.log(1.0 - probability)
+    return math.lgamma(trials + 1) - math.lgamma(successes + 1) - math.lgamma(failures + 1) + log_success + log_failure
+
+
+def _window_bounds(total: int, psi: float, full: bool) -> tuple[int, int]:
+    if full:
+        return 0, total
+    mean = total * psi
+    deviation = math.sqrt(total * psi * (1.0 - psi))
+    radius = math.ceil(_WINDOW_SDS * deviation + _WINDOW_PAD)
+    return max(0, math.floor(mean - radius)), min(total, math.ceil(mean + radius))
+
+
+def _sum_window(
+    total: int, net_loss: int, psi: float, loss_probability: float, *, full: bool
+) -> tuple[float, float, float]:
+    """Sum discordant-count probabilities. The third value is the omitted mass."""
+    low, high = _window_bounds(total, psi, full)
+    log_pmf = _log_binom_pmf(total, low, psi)
+    log_odds = math.log(psi) - math.log(1.0 - psi)
+    lower = 0.0
+    upper = 0.0
+    mass = 0.0
+    for discordant in range(low, high + 1):
+        if discordant > low:
+            log_pmf += math.log(total - discordant + 1) - math.log(discordant) + log_odds
+        probability = math.exp(log_pmf) if log_pmf > _LOG_FLOOR else 0.0
+        mass += probability
+        lower_piece, upper_piece = _conditional_tails(discordant, net_loss, loss_probability)
+        lower += probability * lower_piece
+        upper += probability * upper_piece
+    return lower, upper, max(0.0, 1.0 - mass)
+
+
+def _tails_at_boundary(total: int, net_loss: int, psi: float, delta: float) -> tuple[float, float]:
+    """P(net loss <= observed) and P(net loss >= observed) on p_lost - p_gained = delta.
+
+    `psi` is p_lost + p_gained. The two tails include any probability mass the
+    window did not add, so a later maximum cannot understate the p-value.
+    """
+    if psi <= 0.0:
+        lower = 1.0 if net_loss >= 0 else 0.0
+        upper = 1.0 if net_loss <= 0 else 0.0
+        return lower, upper
+    if psi >= 1.0:
+        return _conditional_tails(total, net_loss, (1.0 + delta) / 2.0)
+    psi = max(psi, delta)
+    loss_probability = min(1.0, max(0.0, (psi + delta) / (2.0 * psi)))
+    full = total <= _FULL_SUPPORT_LIMIT
+    lower, upper, omitted = _sum_window(total, net_loss, psi, loss_probability, full=full)
+    if omitted > _OMITTED_MASS_LIMIT and not full:
+        lower, upper, omitted = _sum_window(total, net_loss, psi, loss_probability, full=True)
+    return min(1.0, lower + omitted), min(1.0, upper + omitted)
+
+
+def _local_peak_spans(values: list[float]) -> list[tuple[int, int]]:
+    """Collapse contiguous local maxima, including a flat stretch, into spans."""
+    last = len(values) - 1
+    peaks: list[int] = []
+    for index, value in enumerate(values):
+        left = values[index - 1] if index else float("-inf")
+        right = values[index + 1] if index < last else float("-inf")
+        if value >= left and value >= right:
+            peaks.append(index)
+    if not peaks:
+        return [(0, last)]
+    spans: list[tuple[int, int]] = []
+    start = previous = peaks[0]
+    for index in peaks[1:]:
+        if index == previous + 1:
+            previous = index
+            continue
+        spans.append((start, previous))
+        start = previous = index
+    spans.append((start, previous))
+    return spans
+
+
+def _golden_max(func: Callable[[float], float], left: float, right: float) -> float:
+    ratio = (math.sqrt(5.0) - 1.0) / 2.0
+    c = right - ratio * (right - left)
+    d = left + ratio * (right - left)
+    value_c = func(c)
+    value_d = func(d)
+    for _ in range(_GOLDEN_ITERATIONS):
+        if abs(right - left) <= _PSI_TOLERANCE * (1.0 + abs(left) + abs(right)):
+            break
+        if value_c > value_d:
+            right, d, value_d = d, c, value_c
+            c = right - ratio * (right - left)
+            value_c = func(c)
+        else:
+            left, c, value_c = c, d, value_d
+            d = left + ratio * (right - left)
+            value_d = func(d)
+    return max(value_c, value_d, func(left), func(right))
+
+
+def _maximize_tails(total: int, net_loss: int, delta: float, low: float, high: float) -> tuple[float, float]:
+    """Return the largest lower and upper tails on psi in [low, high]."""
+    cache: dict[float, tuple[float, float]] = {}
+
+    def at(psi: float) -> tuple[float, float]:
+        found = cache.get(psi)
+        if found is None:
+            found = _tails_at_boundary(total, net_loss, psi, delta)
+            cache[psi] = found
+        return found
+
+    if high <= low:
+        return at(low)
+    step = _GRID_POINTS - 1
+    grid = [low + (high - low) * index / step for index in range(_GRID_POINTS)]
+    values = [at(psi) for psi in grid]
+    best = [max(value[0] for value in values), max(value[1] for value in values)]
+
+    def refine(side: int) -> None:
+        def value_at(psi: float) -> float:
+            lower_tail, upper_tail = at(psi)
+            return lower_tail if side == 0 else upper_tail
+
+        for start, end in _local_peak_spans([value[side] for value in values]):
+            left_index = start - 1 if start > 0 else start
+            right_index = end + 1 if end + 1 < len(grid) else end
+            if grid[right_index] <= grid[left_index]:
+                continue
+            refined = _golden_max(value_at, grid[left_index], grid[right_index])
+            best[side] = max(best[side], refined)
+
+    refine(0)
+    refine(1)
+    return best[0], best[1]
+
+
+def _validated_margin(lost: int, gained: int, total: int, margin_points: float, level: float) -> float:
+    if total <= 0 or lost < 0 or gained < 0 or lost + gained > total:
+        raise ValueError(f"invalid paired counts: lost={lost}, gained={gained}, total={total}")
+    if not 0.0 <= margin_points <= _MAX_MARGIN_POINTS:
+        raise ValueError(f"the margin must be between 0 and 100 points, not {margin_points}")
+    if not 0.0 < level < 1.0:
+        raise ValueError(f"the significance level must be between 0 and 1, not {level}")
+    return margin_points / _MAX_MARGIN_POINTS
+
+
+def _pack(non_inferior_p: float, inferior_p: float, margin_points: float, level: float) -> NonInferiority:
+    if non_inferior_p < level:
+        decision: NonInferiorityDecision = "non-inferior"
+    elif inferior_p < level:
+        decision = "inferior"
+    else:
+        decision = "inconclusive"
+    return NonInferiority(
+        decision=decision,
+        non_inferior_p=non_inferior_p,
+        inferior_p=inferior_p,
+        margin_points=margin_points,
+        level=level,
+    )
+
+
+@lru_cache(maxsize=128)
+def paired_noninferiority(
+    lost: int,
+    gained: int,
+    total: int,
+    margin_points: float,
+    level: float = 0.05,
+) -> NonInferiority:
+    """Return non-inferior, inferior, or inconclusive for a margin on paired accuracy loss.
+
+    Two exact one-sided tests use the questions where the versions differ.
+    One tests whether the true loss is at least `margin_points`; the other tests
+    whether the loss is at most that margin. Each p-value is the largest exact
+    tail of the net loss (lost minus gained) on the boundary, with the
+    discordant-pair rate restricted to a Clopper-Pearson interval and the
+    interval's error added (Berger and Boos, 1994). Rejecting the first test
+    gives "non-inferior". Rejecting the second gives "inferior". Rejecting
+    neither gives "inconclusive".
+
+    The result is additional. It is not a regulatory non-inferiority claim:
+    the margin and the level are whatever the caller passes.
+    """
+    delta = _validated_margin(lost, gained, total, margin_points, level)
+    gamma = min(_NUISANCE_GAMMA_CAP, level / 2.0)
+    lower_ci, upper_ci = _clopper_pearson(lost + gained, total, gamma)
+    low = max(delta, lower_ci)
+    high = min(1.0, upper_ci)
+    if high < low:
+        if low - high > _PSI_TOLERANCE:
+            return _pack(gamma, 1.0, margin_points, level)
+        high = low
+    lower_tail, upper_tail = _maximize_tails(total, lost - gained, delta, low, high)
+    return _pack(min(1.0, lower_tail + gamma), min(1.0, upper_tail + gamma), margin_points, level)
