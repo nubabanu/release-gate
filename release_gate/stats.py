@@ -46,7 +46,11 @@ def sign_test(lost: int, gained: int) -> float:
     if tosses == 0:
         return 1.0
     smaller = min(lost, gained)
-    one_side = sum(math.comb(tosses, heads) for heads in range(smaller + 1))
+    term = 1
+    one_side = 1
+    for heads in range(1, smaller + 1):
+        term = term * (tosses - heads + 1) // heads
+        one_side += term
     # Python divides big integers exactly and rounds once, so this stays accurate for large counts.
     return min(1.0, 2 * one_side / (1 << tosses))
 
@@ -58,19 +62,24 @@ def most_even_split_below(differing: int, level: float = 0.05) -> tuple[int, int
     for 14 differing questions the answer is (12, 2), because 12 to 2 is below
     0.05 and 11 to 3 is not. If no split is below the level, return None.
 
-    The sign test's p-value only grows as the split gets more even, so one pass
-    from the most uneven split upwards is enough.
+    The sign test's p-value is non-decreasing as the split gets more even, so
+    binary search over `smaller` finds the exact boundary in O(log n) calls.
     """
     if differing < 0:
         raise ValueError(f"cannot split {differing} questions")
     if not 0 < level < 1:
         raise ValueError(f"the significance level must be between 0 and 1, not {level}")
-    best: tuple[int, int] | None = None
-    for smaller in range(differing // 2 + 1):
-        if sign_test(differing - smaller, smaller) >= level:
-            break
-        best = (differing - smaller, smaller)
-    return best
+    if sign_test(differing, 0) >= level:
+        return None
+    low = 0
+    high = differing // 2
+    while low < high:
+        mid = (low + high + 1) // 2
+        if sign_test(differing - mid, mid) < level:
+            low = mid
+        else:
+            high = mid - 1
+    return (differing - low, low)
 
 
 def smallest_detectable_net_loss(differing: int, level: float = 0.05) -> int | None:
